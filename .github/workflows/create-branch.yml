@@ -5,8 +5,8 @@ on:
     types: [opened]
 
 permissions:
-  contents: write   # 브랜치 생성
-  issues: write     # 이슈에 댓글 작성
+  contents: write
+  issues: write
 
 jobs:
   create-branch:
@@ -19,27 +19,36 @@ jobs:
             const { owner, repo } = context.repo;
             const base = context.payload.repository.default_branch;
 
-            // 제목을 영문/숫자 slug로 변환 (한글 제목이면 slug가 비어서 번호만 사용)
+            // 라벨 → 접두사 매핑 (왼쪽: 라벨 이름, 오른쪽: 브랜치 접두사)
+            const prefixMap = {
+              bug: 'fix',
+              enhancement: 'feat',
+              documentation: 'docs',
+              refactor: 'refactor',
+            };
+
+            // 이슈에 달린 라벨 중 매핑에 있는 첫 번째 것을 사용, 없으면 기본값 feat
+            const labels = issue.labels.map(l => l.name);
+            const matched = labels.find(name => prefixMap[name]);
+            const prefix = matched ? prefixMap[matched] : 'feat';
+
             const slug = issue.title
               .toLowerCase()
               .replace(/[^a-z0-9]+/g, '-')
               .replace(/^-+|-+$/g, '')
               .slice(0, 40);
-            const branch = `feature/${issue.number}` + (slug ? `-${slug}` : '');
+            const branch = `${prefix}/${issue.number}` + (slug ? `-${slug}` : '');
 
-            // 기본 브랜치의 최신 커밋 SHA 가져오기
             const { data: ref } = await github.rest.git.getRef({
               owner, repo, ref: `heads/${base}`,
             });
 
-            // 브랜치 생성
             await github.rest.git.createRef({
               owner, repo,
               ref: `refs/heads/${branch}`,
               sha: ref.object.sha,
             });
 
-            // 이슈에 안내 댓글
             await github.rest.issues.createComment({
               owner, repo,
               issue_number: issue.number,

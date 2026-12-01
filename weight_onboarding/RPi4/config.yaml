@@ -1,0 +1,33 @@
+# first_merge_all / int8_static_nodecode 배포 설정
+model:
+  name: first_merge_all
+  variant: int8_static_nodecode
+  file: onnx_int8_static_nodecode.onnx
+  source_weights: best_modify.pt
+  sha256: d949670d6ffb958927d1e79b8ba22aaf528b201ae3884997732e676362ca7d63
+  owner: TODO            # 담당자 기입
+
+input:
+  imgsz: 320
+  shape: [1, 3, 320, 320]   # NCHW, RGB, 0~1
+  preprocess: letterbox     # 비율 유지 축소, 남는 곳 회색(114)
+
+output:
+  shape: [1, 9, 2100]       # 박스 4 + 클래스 점수 5
+
+classes:
+  0: human
+  1: box
+  2: pallet
+  3: forklift
+  4: obstacle
+
+inference:
+  conf: 0.4
+  iou: 0.7                  # ultralytics 기본값. 팀 기준이 있으면 수정
+  max_det: 300
+
+runtime:
+  device: raspberry-pi-4
+  engine: onnxruntime-cpu
+  threads: 4

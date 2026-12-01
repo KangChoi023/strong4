@@ -25,7 +25,6 @@ jobs:
 
             // 이슈에 달린 라벨 중 매핑에 있는 첫 번째 것을 사용, 없으면 기본값 feat
             const labels = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z]/g, ''));
-            const matched = labels.find(name => prefixMap[name]);
             const prefix = labels.find(name => validPrefixes.includes(name)) || 'feat';
 
             const slug = issue.title

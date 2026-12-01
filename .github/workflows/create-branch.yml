@@ -20,17 +20,13 @@ jobs:
             const base = context.payload.repository.default_branch;
 
             // 라벨 → 접두사 매핑 (왼쪽: 라벨 이름, 오른쪽: 브랜치 접두사)
-            const prefixMap = {
-              bug: 'fix',
-              enhancement: 'feat',
-              documentation: 'docs',
-              refactor: 'refactor',
-            };
+            const validPrefixes = ['feat', 'fix', 'docs', 'refactor', 'chore', 'test'];
+
 
             // 이슈에 달린 라벨 중 매핑에 있는 첫 번째 것을 사용, 없으면 기본값 feat
-            const labels = issue.labels.map(l => l.name);
+            const labels = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z]/g, ''));
             const matched = labels.find(name => prefixMap[name]);
-            const prefix = matched ? prefixMap[matched] : 'feat';
+            const prefix = labels.find(name => validPrefixes.includes(name)) || 'feat';
 
             const slug = issue.title
               .toLowerCase()

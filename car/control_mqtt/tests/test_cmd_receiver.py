@@ -15,7 +15,7 @@ import pytest
 # ==========================================================
 # [상수구역]
 # ==========================================================
-CAR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "car")
+CAR_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # car 폴더
 SAMPLE = {"cmd_type": "PATH", "plan_id": 1, "start_cmd": "S",
           "nodes": ["N2", "N6", "N7", "N8", "N12"],
           "commands": ["R", "L", "S", "R", "P"]}

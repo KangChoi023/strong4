@@ -677,9 +677,9 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
              car: { at: "N1", dir: "E" }, marks: [["N1", 1, 1], ["N2", 2, -1], ["N12", 3, -1]] },
       legend: [[C.plan, "", "계획 (plan_id 1764700001)"]],
       steps: [
-        { w: "관제 → 차", d: "출발 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700001, base_node_seq: 0, start_cmd: "S", nodes: ["N2", "N6", "N7", "N8", "N12"], commands: ["R", "L", "S", "R", "P"] } },
-        { w: "차 → 관제", d: "N1 교차로 위에서 수락, start_cmd S로 N1 탈출 (N1은 세지 않음). N2 도착 → (N2, R) 우회전, 즉시 보고", j: { state: "MOVING", passed_node: "N2", node_seq: 1 } },
-        { w: "차 → 관제", d: "N6 좌, N7 직진, N8 우 → N12 도착. (N12, P)이고 남은 것 없음 → 도착 정지", j: { state: "STOP", passed_node: "N12", node_seq: 5 } }
+        { w: "관제 → 차", d: "출발 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700001, base_node_seq: 0, start_cmd: "S", nodes: ["N2", "N6", "N7", "N8", "N12"], commands: ["R", "L", "S", "R", "P"], timestamp: 1764700000.102 } },
+        { w: "차 → 관제", d: "N1 교차로 위에서 수락, start_cmd S로 N1 탈출 (N1은 세지 않음). N2 도착 → (N2, R) 우회전, 즉시 보고", j: { state: "MOVING", passed_node: "N2", node_seq: 1, plan_id: 1764700001, last_reject: null, timestamp: 1764700003.451 } },
+        { w: "차 → 관제", d: "N6 좌, N7 직진, N8 우 → N12 도착. (N12, P)이고 남은 것 없음 → 도착 정지", j: { state: "STOP", passed_node: "N12", node_seq: 5, plan_id: 1764700001, last_reject: null, timestamp: 1764700011.806 } }
       ] },
     { t: "시나리오 2 · 섹터 주행 중 경로 변경",
       map: { paths: [{ pts: ["N1", "N2", ["N2", "N6", 0.45]], color: C.plan, off: 0 },
@@ -689,9 +689,9 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
              car: { at: ["N2", "N6", 0.45], dir: "S" }, obs: ["N6", "N7", 0.5], marks: [[["N2", "N6", 0.45], 1, 1], ["N6", 2, -1]] },
       legend: [[C.plan, "", "지나온 길"], [C.old, "dash", "기존 계획 (버려짐)"], [C.detour, "", "우회 계획 (plan_id 1764700002)"], ["#DC2626", "", "장애물 (S_N6_N7)"]],
       steps: [
-        { w: "관제 → 차", d: "S_N2_N6 주행 중(node_seq 1) S_N6_N7 장애물 발견 → 우회 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700002, base_node_seq: 1, start_cmd: "S", nodes: ["N6", "N10", "N11", "N12"], commands: ["S", "L", "S", "P"] } },
-        { w: "차 → 관제", d: "기준 번호 일치, 전진 주행 + S → 수락하고 계속 주행. N6이 새 계획의 0번 → (N6, S) 직진", j: { state: "MOVING", passed_node: "N6", node_seq: 2 } },
-        { w: "변형", d: "계획이 도착하기 전 차가 이미 N6을 지나 좌회전했다면 node_seq는 2 → base_node_seq 1과 달라 STALE_BASE_NODE_SEQ로 거부, 기존 계획으로 계속. 관제는 node_seq 2 기준으로 다시 계산 (항목 2)" }
+        { w: "관제 → 차", d: "S_N2_N6 주행 중(node_seq 1) S_N6_N7 장애물 발견 → 우회 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700002, base_node_seq: 1, start_cmd: "S", nodes: ["N6", "N10", "N11", "N12"], commands: ["S", "L", "S", "P"], timestamp: 1764700020.105 } },
+        { w: "차 → 관제", d: "기준 번호 일치, 전진 주행 + S → 수락하고 계속 주행. N6이 새 계획의 0번 → (N6, S) 직진", j: { state: "MOVING", passed_node: "N6", node_seq: 2, plan_id: 1764700002, last_reject: null, timestamp: 1764700021.312 } },
+        { w: "변형", d: "계획이 도착하기 전 차가 이미 N6을 지나 좌회전했다면 node_seq는 2 → base_node_seq 1과 달라 STALE_BASE_NODE_SEQ로 거부, 기존 계획으로 계속. 관제는 last_reject를 보고 node_seq 2 기준으로 다시 계산 (항목 2·5)", j: { state: "MOVING", passed_node: "N6", node_seq: 2, plan_id: 1764700001, last_reject: { plan_id: 1764700002, reason: "STALE_BASE_NODE_SEQ" }, timestamp: 1764700021.312 } }
       ] },
     { t: "시나리오 3 · 섹터에서 비상정지 → 후진 복귀 → 우회",
       map: { paths: [{ pts: ["N1", "N2", ["N2", "N6", 0.5]], color: C.plan, off: 0 },
@@ -701,9 +701,9 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
              car: { at: ["N2", "N6", 0.5], dir: "S" }, obs: ["N2", "N6", 0.8], marks: [[["N2", "N6", 0.5], 1, -1], ["N2", 2, -1], ["N12", 3, -1]] },
       legend: [[C.plan, "", "지나온 길"], [C.back, "dash", "B 직선 후진 (차체는 남쪽 유지)"], [C.detour, "", "우회 계획 (plan_id 1764700003)"], ["#DC2626", "", "피규어 (S_N2_N6)"]],
       steps: [
-        { w: "차 → 관제", d: "S_N2_N6에서 피규어 발견 → 비상정지 (경로 유지), 0.5초마다 STOP 보고. 관제는 약 1초 뒤 링버퍼 포화로 막힘 판단", j: { state: "STOP", passed_node: "N2", node_seq: 1 } },
-        { w: "관제 → 차", d: "직전 교차로 N2 기준 재탐색 → 후진 복귀 + 우회 계획 전송. 차는 멈춰 있으므로 B 수락, 즉시 후진", j: { cmd_type: "PATH", plan_id: 1764700003, base_node_seq: 1, start_cmd: "B", nodes: ["N2", "N3", "N7", "N8", "N12"], commands: ["L", "R", "L", "R", "P"] } },
-        { w: "차 → 관제", d: "후진으로 N2 도착 → (N2, L). 차체는 남쪽을 보고 있으므로 좌회전 = 동쪽 N3. 이후 N3 우, N7 좌, N8 우, N12 도착", j: { state: "STOP", passed_node: "N12", node_seq: 6 } }
+        { w: "차 → 관제", d: "S_N2_N6에서 피규어 발견 → 비상정지 (경로 유지), 0.5초마다 STOP 보고. 관제는 약 1초 뒤 링버퍼 포화로 막힘 판단", j: { state: "STOP", passed_node: "N2", node_seq: 1, plan_id: 1764700001, last_reject: null, timestamp: 1764700040.508 } },
+        { w: "관제 → 차", d: "직전 교차로 N2 기준 재탐색 → 후진 복귀 + 우회 계획 전송. 차는 멈춰 있으므로 B 수락, 즉시 후진", j: { cmd_type: "PATH", plan_id: 1764700003, base_node_seq: 1, start_cmd: "B", nodes: ["N2", "N3", "N7", "N8", "N12"], commands: ["L", "R", "L", "R", "P"], timestamp: 1764700041.620 } },
+        { w: "차 → 관제", d: "후진으로 N2 도착 → (N2, L). 차체는 남쪽을 보고 있으므로 좌회전 = 동쪽 N3. 이후 N3 우, N7 좌, N8 우, N12 도착", j: { state: "STOP", passed_node: "N12", node_seq: 6, plan_id: 1764700003, last_reject: null, timestamp: 1764700052.913 } }
       ] }
   ];
 

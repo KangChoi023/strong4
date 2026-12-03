@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>물류센터 자율주행 로봇 관제 디바이스 로직 명세서 및 구현 지시서</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #1e3a8a;
+      --primary-light: #eff6ff;
+      --accent: #2563eb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --warning: #d97706;
+      --warning-bg: #fffbeb;
+      --success: #059669;
+      --success-bg: #ecfdf5;
+      --purple: #7c3aed;
+      --purple-bg: #f5f3ff;
+      --code-bg: #0f172a;
+      --code-text: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: "Pretendard", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      font-size: 15px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      max-width: 1280px;
+      margin: 0 auto;
+      min-height: 100vh;
+    }
+
+    /* Sidebar TOC */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 32px 20px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+    }
+
+    .sidebar-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .toc-list {
+      list-style: none;
+    }
+
+    .toc-list li {
+      margin-bottom: 6px;
+    }
+
+    .toc-list a {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }
+
+    .toc-list a:hover {
+      background: var(--primary-light);
+      color: var(--primary);
+    }
+
+    .toc-sub {
+      list-style: none;
+      margin-left: 12px;
+      margin-top: 4px;
+      border-left: 1px solid var(--border);
+      padding-left: 8px;
+    }
+
+    .toc-sub a {
+      font-size: 12.5px;
+      padding: 4px 8px;
+      font-weight: 400;
+    }
+
+    /* Main Content */
+    .main {
+      padding: 40px 48px 80px;
+    }
+
+    /* Document Header */
+    .doc-header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #ffffff;
+      border-radius: 16px;
+      padding: 36px 40px;
+      margin-bottom: 36px;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15);
+    }
+
+    .doc-kicker {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.14);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+
+    .doc-header h1 {
+      font-size: 28px;
+      font-weight: 800;
+      line-height: 1.3;
+      margin-bottom: 12px;
+      letter-spacing: -0.02em;
+    }
+
+    .doc-header p {
+      color: #cbd5e1;
+      font-size: 15px;
+      max-width: 780px;
+      margin-bottom: 20px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f8fafc;
+    }
+
+    /* Sections */
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 32px 36px;
+      margin-bottom: 28px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    h2 {
+      font-size: 21px;
+      font-weight: 800;
+      color: var(--primary);
+      padding-bottom: 12px;
+      border-bottom: 2px solid var(--primary-light);
+      margin-bottom: 22px;
+      letter-spacing: -0.015em;
+    }
+
+    h3 {
+      font-size: 16.5px;
+      font-weight: 700;
+      color: var(--text);
+      margin-top: 26px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h3::before {
+      content: "";
+      display: inline-block;
+      width: 4px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    p {
+      margin-bottom: 12px;
+      color: var(--text);
+    }
+
+    ul, ol {
+      margin-left: 20px;
+      margin-bottom: 14px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    strong {
+      color: #0f172a;
+      font-weight: 700;
+    }
+
+    /* Inline code */
+    code {
+      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--surface-alt);
+      color: #b91c1c;
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 14px 0 18px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th {
+      background: var(--surface-alt);
+      color: var(--text);
+      font-weight: 700;
+      text-align: left;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Code Blocks */
+    pre {
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 18px 20px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      margin: 12px 0 16px;
+    }
+
+    pre code {
+      background: none;
+      color: inherit;
+      padding: 0;
+      border: none;
+      font-size: inherit;
+    }
+
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1e293b;
+      color: #cbd5e1;
+      padding: 8px 16px;
+      border-radius: 10px 10px 0 0;
+      font-size: 12.5px;
+      font-family: "JetBrains Mono", monospace;
+      margin-top: 12px;
+    }
+
+    .code-header + pre {
+      margin-top: 0;
+      border-radius: 0 0 10px 10px;
+    }
+
+    .tok-key { color: #93c5fd; }
+    .tok-str { color: #86efac; }
+    .tok-num { color: #fcd34d; }
+    .tok-com { color: #94a3b8; font-style: italic; }
+
+    /* Callout & Cards */
+    .callout {
+      background: var(--primary-light);
+      border-left: 4px solid var(--accent);
+      padding: 14px 18px;
+      border-radius: 0 10px 10px 0;
+      margin: 14px 0;
+      font-size: 14px;
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+      margin: 16px 0;
+    }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      background: var(--surface);
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: "JetBrains Mono", monospace;
+    }
+
+    .tag-blue { background: #dbeafe; color: #1d4ed8; }
+    .tag-amber { background: #fef3c7; color: #b45309; }
+    .tag-red { background: #fee2e2; color: #b91c1c; }
+    .tag-purple { background: #ede9fe; color: #6d28d9; }
+    .tag-green { background: #d1fae5; color: #047857; }
+
+    /* FSM Cards */
+    .fsm-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 16px;
+    }
+
+    .fsm-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      background: var(--bg);
+    }
+
+    .fsm-card.normal { border-top: 4px solid var(--accent); }
+    .fsm-card.detour { border-top: 4px solid var(--warning); }
+    .fsm-card.blocked { border-top: 4px solid var(--danger); }
+    .fsm-card.reversing { border-top: 4px solid var(--purple); }
+
+    .fsm-card h4 {
+      font-size: 15px;
+      font-weight: 800;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .fsm-card ul {
+      margin-bottom: 0;
+      font-size: 13.8px;
+    }
+
+    /* Map SVG Container */
+    .diagram-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin: 16px 0;
+      text-align: center;
+    }
+
+    .diagram-caption {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 10px;
+    }
+
+    /* Caution list */
+    .caution-item {
+      display: flex;
+      gap: 12px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 10px;
+      background: var(--bg);
+    }
+
+    .caution-num {
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      margin-top: 16px;
+    }
+
+    @media (max-width: 960px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        display: none;
+      }
+      .main {
+        padding: 24px 18px 60px;
+      }
+      .fsm-grid {
+        grid-template-columns: 1fr;
+      }
+      section {
+        padding: 24px 20px;
+      }
+    }
+
+    @media print {
+      body { background: #ffffff; }
+      .sidebar { display: none; }
+      .layout { display: block; }
+      .main { padding: 0; }
+      section { break-inside: avoid; box-shadow: none; }
+      .doc-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-title">목차 (Table of Contents)</div>
+      <ul class="toc-list">
+        <li>
+          <a href="#sec-1">1. 시스템 개요 및 아키텍처</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-1-1">1.1 하드웨어 및 역할 분담</a></li>
+            <li><a href="#sec-1-2">1.2 맵 구조 (3x4 그리드)</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-2">2. 핵심 모듈별 기능 명세</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-2-1">2.1 비전 연동 및 맵 상태 관리</a></li>
+            <li><a href="#sec-2-2">2.2 차량 방향 및 위치 추적</a></li>
+            <li><a href="#sec-2-3">2.3 링버퍼 상태·통신 감시</a></li>
+            <li><a href="#sec-2-4">2.4 경로 탐색 및 FSM</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-3">3. MQTT 통신 프로토콜 제안</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-3-1">3.1 관제 → 파이카 (명령)</a></li>
+            <li><a href="#sec-3-2">3.2 파이카 → 관제 (상태)</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-4">4. 구현 지시서</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-4-1">4.1 config.py 필수 파라미터</a></li>
+            <li><a href="#sec-4-2">4.2 구현 시 주의사항</a></li>
+          </ul>
+        </li>
+      </ul>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <header class="doc-header">
+        <span class="doc-kicker">Software Specification &amp; Implementation Guide</span>
+        <h1>물류센터 자율주행 로봇 관제 디바이스<br />로직 명세서 및 구현 지시서</h1>
+        <p>
+          온디바이스 환경(Raspberry Pi 4, GPU 미탑재)에서 동작하는 물류센터 피킹장 자율주행 관제 시스템 중
+          <strong>관제 디바이스의 핵심 제어 로직 모듈</strong>에 대한 기능 명세, 통신 프로토콜 및 구현 가이드입니다.
+        </p>
+        <div class="badge-row">
+          <span class="badge">Raspberry Pi 4 (CPU Only)</span>
+          <span class="badge">Pi Camera Module 1</span>
+          <span class="badge">MQTT (QoS 1)</span>
+          <span class="badge">3×4 Grid Graph (BFS)</span>
+          <span class="badge">Ring Buffer &amp; FSM</span>
+        </div>
+      </header>
+
+      <!-- Section 1 -->
+      <section id="sec-1">
+        <h2>1. 시스템 개요 및 아키텍처</h2>
+
+        <h3 id="sec-1-1">1.1 하드웨어 및 역할 분담</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 18%;">구분</th>
+                <th style="width: 32%;">디바이스 구성</th>
+                <th style="width: 50%;">주요 역할</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>관제 디바이스</strong></td>
+                <td>Raspberry Pi 4 + Pi Camera Module 1<br /><span style="font-size: 12.5px; color: var(--text-muted);">(디버그 모니터 선택 연결 / 헤드리스 녹화 운용)</span></td>
+                <td>천장 탑뷰 영상에서 장애물 및 파이카(AGV) 위치 인식, 맵 상태 갱신(디바운싱), 비전 기반 노드 추적 및 MQTT 크로스체크, 최적 경로 탐색, 링버퍼 기반 상태/통신 감시, MQTT 명령 하달, 주행 오버레이 영상 자동 녹화</td>
+              </tr>
+              <tr>
+                <td><strong>파이카 (AGV)</strong></td>
+                <td>Raspberry Pi 4 탑재 로봇카</td>
+                <td>라인 트레이싱(교차로 진입 후 제자리 방향 전환 및 직선 후진 지원), 1인칭 비전 기반 긴급 장애물 회피, 수신된 통합 명령(<code>start_cmd</code> 및 교차로별 <code>commands</code> 큐) 수행, 주기적 상태 및 통과 노드(크로스체크용) 송신</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-1-2">1.2 맵 구조 (3×4 그리드 그래프)</h3>
+        <ul>
+          <li><strong>노드(교차로):</strong> <code>N1</code> ~ <code>N12</code> (총 12개, 3행 4열 배치)
+            <ul>
+              <li><strong>출발지 (고정):</strong> <code>N1</code> (좌측 상단)</li>
+              <li><strong>목적지 (고정):</strong> <code>N12</code> (우측 하단)</li>
+            </ul>
+          </li>
+          <li><strong>섹터(경로 엣지):</strong> 인접 노드를 연결하는 17개의 통로 구간</li>
+          <li><strong>노드 좌표 매핑:</strong> 각 노드는 <code>(row, col)</code> 좌표를 가지며, 이를 통해 노드 간 이동 방향(동/서/남/북)을 계산합니다.</li>
+        </ul>
+
+        <!-- SVG Grid Diagram -->
+        <div class="diagram-box">
+          <svg viewBox="0 0 680 300" width="100%" style="max-width: 640px; height: auto;" xmlns="http://www.w3.org/2000/svg">
+            <!-- Edges (17 Sectors) -->
+            <g stroke="#334155" stroke-width="5" stroke-linecap="round">
+              <!-- Horizontal edges -->
+              <line x1="80" y1="50" x2="600" y2="50" />
+              <line x1="80" y1="150" x2="600" y2="150" />
+              <line x1="80" y1="250" x2="600" y2="250" />
+              <!-- Vertical edges -->
+              <line x1="80" y1="50" x2="80" y2="250" />
+              <line x1="253" y1="50" x2="253" y2="250" />
+              <line x1="426" y1="50" x2="426" y2="250" />
+              <line x1="600" y1="50" x2="600" y2="250" />
+            </g>
+
+            <!-- Storage Zones (6 pallets) -->
+            <g fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5">
+              <rect x="106" y="68" width="121" height="64" rx="8" />
+              <rect x="279" y="68" width="121" height="64" rx="8" />
+              <rect x="452" y="68" width="121" height="64" rx="8" />
+              <rect x="106" y="168" width="121" height="64" rx="8" />
+              <rect x="279" y="168" width="121" height="64" rx="8" />
+              <rect x="452" y="168" width="121" height="64" rx="8" />
+            </g>
+            <g fill="#92400e" font-size="12" font-weight="600" text-anchor="middle" font-family="sans-serif">
+              <text x="166" y="105">적치 구역</text>
+              <text x="339" y="105">적치 구역</text>
+              <text x="512" y="105">적치 구역</text>
+              <text x="166" y="205">적치 구역</text>
+              <text x="339" y="205">적치 구역</text>
+              <text x="512" y="205">적치 구역</text>
+            </g>
+
+            <!-- Nodes N1 ~ N12 -->
+            <g stroke="#1e293b" stroke-width="3" fill="#ffffff">
+              <!-- Row 0 -->
+              <circle cx="80" cy="50" r="11" stroke="#2563eb" fill="#dbeafe" />
+              <circle cx="253" cy="50" r="9" />
+              <circle cx="426" cy="50" r="9" />
+              <circle cx="600" cy="50" r="9" />
+              <!-- Row 1 -->
+              <circle cx="80" cy="150" r="9" />
+              <circle cx="253" cy="150" r="9" />
+              <circle cx="426" cy="150" r="9" />
+              <circle cx="600" cy="150" r="9" />
+              <!-- Row 2 -->
+              <circle cx="80" cy="250" r="9" />
+              <circle cx="253" cy="250" r="9" />
+              <circle cx="426" cy="250" r="9" />
+              <circle cx="600" cy="250" r="11" stroke="#059669" fill="#d1fae5" />
+            </g>
+
+            <!-- Node Labels -->
+            <g fill="#0f172a" font-size="12" font-weight="700" font-family="monospace">
+              <text x="54" y="34" fill="#1d4ed8">N1 (출발)</text>
+              <text x="245" y="34">N2</text>
+              <text x="418" y="34">N3</text>
+              <text x="592" y="34">N4</text>
+
+              <text x="48" y="154">N5</text>
+              <text x="266" y="142">N6</text>
+              <text x="439" y="142">N7</text>
+              <text x="615" y="154">N8</text>
+
+              <text x="48" y="254">N9</text>
+              <text x="241" y="275">N10</text>
+              <text x="414" y="275">N11</text>
+              <text x="568" y="278" fill="#047857">N12 (목적지)</text>
+            </g>
+          </svg>
+          <div class="diagram-caption">그림 1. 관제 디바이스 기준 3×4 그리드 그래프 (노드 12개, 섹터 엣지 17개)</div>
+        </div>
+      </section>
+
+      <!-- Section 2 -->
+      <section id="sec-2">
+        <h2>2. 핵심 모듈별 기능 명세</h2>
+
+        <h3 id="sec-2-1">2.1 비전 연동 및 맵 상태 관리 (Map &amp; Debouncing)</h3>
+        <ul>
+          <li><strong>ROI 매핑 (정팔각형 소형 노드 + 맞물림 섹터 이중 모듈 구성):</strong> QA 환경에서의 비교 검증 및 확장성을 위해 두 가지 ROI 생성 모듈을 분리 제공하며 <code>config.py</code>의 <code>ROI_MODE</code>로 전환합니다.
+            <ul>
+              <li><code>HARDCODED</code> (기본): 고정 설치된 세트장 탑뷰(<code>1024×768</code>)를 기준으로 12개 교차로는 <strong>초소형 정팔각형</strong>으로 최소화하고, 빈 교차 공간은 맞닿은 17개 섹터가 대각선(<code>45°</code>) 및 이등분선으로 빈틈없이 분할 점유합니다.</li>
+              <li><code>HOMOGRAPHY</code> (확장): 외곽 4개 모서리 교차로(<code>N1</code>, <code>N4</code>, <code>N12</code>, <code>N9</code>) 좌표를 기반으로 원근 변환(Homography)을 수행하여 정팔각형 노드 및 섹터 Polygon ROI를 자동 생성합니다.</li>
+            </ul>
+          </li>
+          <li><strong>객체 분리 및 장애물 점유 판정:</strong>
+            <ul>
+              <li><strong>파이카(AGV) 클래스 분리:</strong> 추론 모델 결과 중 차량(<code>AGV</code>) 클래스 바운딩 박스는 위치 추적에만 사용하며 장애물 점유 판정에서는 제외합니다.</li>
+              <li><strong>섹터 점유:</strong> 특정 섹터 ROI 내부에 장애물(사람, 지게차, 박스 등)이 감지되면 디버그/녹화 오버레이 영상에 해당 섹터를 붉게 하이라이팅하고, 그래프 탐색에서 해당 엣지를 제외합니다.</li>
+              <li><strong>교차로 점유:</strong> 노드(교차로) ROI 내부에 장애물이 감지되면 해당 노드와 연결된 <strong>모든 엣지</strong>를 차단 처리합니다. (차량이 교차로에 완전히 진입 후 회전하는 구조이므로 현재 교차로에 대한 별도 예외 처리는 두지 않음)</li>
+              <li><strong>디스플레이 선택적 하이라이팅:</strong> 기본 시연 및 녹화 영상에서는 개방(정상) 상태의 노드/섹터 윤곽선과 라벨을 숨겨 원본 카메라 뷰를 깔끔하게 유지하며(<code>SHOW_IDLE_ROI_WIREFRAME = False</code>), <strong>침입이 감지된 차단 구역만 붉은색</strong>으로, <strong>현재 최적 경로에 포함된 구역만 초록색</strong>으로 하이라이팅합니다.</li>
+            </ul>
+          </li>
+          <li><strong>디바운싱(Debouncing):</strong> 프레임 간 오탐지/미탐지(Chattering)를 방지하기 위해 상태 전환 카운터를 둡니다.
+            <ul>
+              <li>장애물 감지 프레임이 <code>OBSTACLE_ON_FRAMES</code> 이상 연속될 때만 차단(<code>BLOCKED</code>)으로 전환.</li>
+              <li>장애물 미감지 프레임이 <code>OBSTACLE_OFF_FRAMES</code> 이상 연속될 때만 해제(<code>OPEN</code>)로 전환.</li>
+            </ul>
+          </li>
+          <li><strong>기진입 섹터 예외 및 긴급 정지 포화 연계:</strong> 파이카가 이미 진입하여 주행 중인 섹터 내부에 발생하는 돌발 장애물에 대해서는 링버퍼가 <code>STOP</code>으로 포화되기 전까지 관제 재탐색을 보류하여 치워지면 기존 경로로 계속 진행시키고, <code>STOP</code> 포화 달성 시에만 해당 기진입 섹터를 차단 포함하여 직전 교차로 후진+우회 경로를 즉시 전송합니다.</li>
+        </ul>
+
+        <h3 id="sec-2-2">2.2 차량 방향(Heading) 및 위치 추적</h3>
+        <ul>
+          <li><strong>위치 추적 (관제 비전 주 기준 + MQTT 크로스체크):</strong>
+            <ul>
+              <li><strong>비전+MQTT 모드:</strong> 추론 모듈이 파이카 좌표를 출력하면 이를 우선 반영하고 MQTT <code>passed_node</code>로 일치 여부를 크로스체크합니다.</li>
+              <li><strong>파이카 미학습(MQTT 단독) 모드:</strong> 추론 모듈의 파이카 좌표가 없을 경우, 파이카가 보고한 직전 통과 노드(<code>passed_node</code>)와 관제가 하달한 계획 리스트(<code>nodes</code>, <code>commands</code>)의 다음 목표 노드를 결합하여 <strong>현재 노드, 기진입 섹터(<code>active_sector</code>), 진행 방향(<code>Heading</code>)을 비전 없이도 결정론적으로 추론·갱신</strong>합니다.</li>
+            </ul>
+          </li>
+          <li><strong>진입 섹터 기준 방향 결정:</strong> 파이카는 교차로 도착 후 잠시 정지하여 방향을 전환한 뒤 다음 섹터로 진입하므로, 차량 정면 방향(<code>Heading</code>: <code>N</code>, <code>S</code>, <code>E</code>, <code>W</code>)은 <code>현재 통과 노드 → 진입 중인 다음 노드</code> 이동 벡터로 갱신합니다. (초기 출발 방향은 <code>config.py</code>의 <code>INIT_HEADING</code>으로 지정하며 출발 노드에서 다음 섹터로 즉시 진행)</li>
+          <li><strong>직선 후진 시 방향 유지 및 180° 역방향 처리:</strong>
+            <ul>
+              <li>후진(<code>B</code>) 명령으로 방금 지나친 교차로에 복귀할 때는 회전 없이 직선 후진하므로 <strong>기존 차체 정면 방향(Heading)을 그대로 유지</strong>합니다.</li>
+              <li>유턴(<code>U</code>) 명령은 사용하지 않으며, 진행해야 할 다음 인접 노드가 현재 <code>Heading</code>의 정반대(180°) 방향인 경우 <strong>해당 노드까지 직선 후진(<code>B</code>, Heading 유지) 후 회전/전진</strong>으로 일관되게 처리합니다.</li>
+            </ul>
+          </li>
+          <li><strong>이동 이력 관리:</strong> 통과한 노드 이력을 <code>node_history</code>(초기값 <code>[START_NODE]</code>)로 관리하여 주행 추적 및 로그 검증에 활용합니다.</li>
+        </ul>
+
+        <h3 id="sec-2-3">2.3 링버퍼(Ring Buffer) 기반 상태 및 통신 감시</h3>
+        <p>
+          파이카로부터 주기적으로 수신되는 상태를 고정 크기(<code>RING_BUFFER_SIZE</code>, 기본 <code>3~5</code>)의 링버퍼에 기록하여 시스템 상태를 판별합니다.
+          버퍼 입력값은 <code>MOVING</code>(주행 중), <code>STOP</code>(정지), <code>NONE</code>(수신 타임아웃) 3가지로 구성됩니다.
+        </p>
+        <ul>
+          <li><strong>주기 정합성 확보 (<code>COMM_TIMEOUT</code>):</strong> 파이카 상태 발행 주기(<code>0.2~0.5초</code>)와 관제 갱신 주기(<code>STATUS_POLL_INTERVAL</code>) 차이로 인해 정상 정지 중 <code>NONE</code>이 섞이는 문제를 방지하기 위해, 마지막 메시지 수신 후 <code>COMM_TIMEOUT</code>을 초과한 경우에만 <code>NONE</code>을 기록하고 그 이전에는 직전 수신 상태(<code>MOVING</code>/<code>STOP</code>)를 유지합니다.</li>
+          <li><strong>대기 진입 초기화:</strong> <code>DETOUR_WAIT</code> 및 <code>BLOCKED_WAIT</code> 상태 진입 시 기존 버퍼에 쌓인 <code>STOP</code> 값으로 인해 대기 시간 없이 즉시 전이되는 것을 막기 위해 진입 시 정지 포화 카운트를 초기화합니다.</li>
+        </ul>
+
+        <div class="card-grid">
+          <div class="card">
+            <div class="card-title"><span class="tag tag-red">DISCONNECTED</span> 통신 끊김</div>
+            <p style="font-size: 13.5px; margin: 0;">버퍼 전체가 <code>NONE</code>으로 포화된 경우 통신 두절로 판정합니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-title"><span class="tag tag-green">RECONNECTED</span> 통신 복원</div>
+            <p style="font-size: 13.5px; margin: 0;"><code>DISCONNECTED</code> 상태에서 <code>MOVING</code> 또는 <code>STOP</code> 메시지가 1회 이상 수신된 시점. 즉시 현재 위치 기준으로 경로를 재계산하여 전송합니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-title"><span class="tag tag-amber">STOP_SATURATED</span> 정지 포화</div>
+            <p style="font-size: 13.5px; margin: 0;">버퍼 전체가 <code>STOP</code>으로 포화된 경우. 현재 관제 상태(우회 대기 vs 완전 차단)에 따라 후속 조치를 트리거합니다.</p>
+          </div>
+        </div>
+
+        <h3 id="sec-2-4">2.4 경로 탐색 및 제어 상태 머신 (FSM)</h3>
+        <p>
+          경로 탐색은 가중치가 동일한 그리드이므로 <strong>BFS(너비 우선 탐색)</strong>를 사용하며, 계산된 노드 시퀀스를 현재 차량 방향(<code>Heading</code>) 기준으로 초기 즉시 동작(<code>start_cmd</code>)과 교차로별 도착 동작(<code>commands</code>: <code>S</code> 전진, <code>L</code> 좌회전 후 전진, <code>R</code> 우회전 후 전진, <code>B</code> 직선 후진, <code>P</code> 정지)으로 일관되게 변환합니다.
+        </p>
+
+        <div class="fsm-grid">
+          <div class="fsm-card normal">
+            <h4><span>1. 정상 주행</span> <span class="tag tag-blue">NORMAL</span></h4>
+            <ul>
+              <li>장애물 변화로 인해 <strong>현재 수행 중인 잔여 경로와 달라진 경우에만</strong> 재계산을 수행합니다. (섹터 주행 중에는 진입 중인 다음 교차로를 기점으로 계산)</li>
+              <li><strong>우회 대기 검사:</strong> 격자 그래프 특성상 동일 최단 거리 대안 경로(<code>+0</code>)는 즉시 변경 전송하며, 현재 위치 기준 남은 섹터 수가 기존 대비 <code>+DETOUR_THRESHOLD</code>(기본 <code>2</code>) 이상 길어지면 즉시 <code>STOP</code>(<code>start_cmd: "P"</code>) 전송 후 <code>DETOUR_WAIT</code> 진입.</li>
+              <li><strong>완전 차단 검사:</strong> 목적지 경로가 없거나, 진입 중인 섹터의 다음 교차로가 막혀 전진 불가한 경우 즉시 <code>STOP</code>(<code>start_cmd: "P"</code>) 전송 후 <code>BLOCKED_WAIT</code> 진입.</li>
+            </ul>
+          </div>
+
+          <div class="fsm-card detour">
+            <h4><span>2. 우회 대기</span> <span class="tag tag-amber">DETOUR_WAIT</span></h4>
+            <ul>
+              <li>대기 중 장애물이 사라져 우회 기준 미만(동일 거리)으로 경로가 개선되면 즉시 개선된 경로를 전송하고 <code>NORMAL</code>로 복귀합니다.</li>
+              <li>경로가 개선되지 않은 채 링버퍼가 <code>STOP</code>으로 포화되면, 보류해 두었던 <strong>우회 경로</strong>를 전송하고 <code>NORMAL</code>로 복귀합니다.</li>
+            </ul>
+          </div>
+
+          <div class="fsm-card blocked">
+            <h4><span>3. 완전 차단 대기</span> <span class="tag tag-red">BLOCKED_WAIT</span></h4>
+            <ul>
+              <li>대기 중 전방 경로가 열리면 즉시 새 경로를 전송하고 <code>NORMAL</code>로 복귀합니다.</li>
+              <li>링버퍼가 <code>STOP</code>으로 포화되면 <code>REVERSING</code>으로 전환하며, <strong>방금 지나친 직전 교차로(<code>curr_node</code>)</strong> 기준으로 경로를 재탐색합니다.
+                <ul>
+                  <li><strong>우회로 존재 시:</strong> <code>+2</code> 우회 대기를 건너뛰고 후진(<code>start_cmd: "B"</code>)과 복귀 노드 이후의 주행 지침을 <strong>단일 통합 경로</strong>로 즉시 전송합니다.</li>
+                  <li><strong>완전 고립 시:</strong> 목적지까지 가능한 경로가 전무하면 직전 교차로(<code>curr_node</code>)까지만 후진 정지(<code>start_cmd: "B", nodes: [curr_node], commands: ["P"]</code>) 후 경로 개방을 대기합니다.</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+
+          <div class="fsm-card reversing">
+            <h4><span>4. 후진 복귀 / 탈출 중</span> <span class="tag tag-purple">REVERSING</span></h4>
+            <ul>
+              <li>통합 후진 경로 수행 중 복귀 교차로를 통과해 전진 주행 구간에 진입하면 <code>NORMAL</code>로 복귀합니다. (후진 중 장애물 변동 시에도 <code>+2</code> 우회 대기 없이 즉시 최적 경로 갱신)</li>
+              <li>완전 고립으로 직전 교차로에 후진 정지해 대기하던 중 어느 방향(이전 노드 방향 포함)으로든 경로가 열리면, 추가 후진(<code>B</code>)이 필요한 구간까지 자동 포함하여 즉시 새 경로를 전송합니다.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3 -->
+      <section id="sec-3">
+        <h2>3. MQTT 통신 프로토콜 제안</h2>
+        <div class="callout">
+          <strong>브로커 구성:</strong> 관제 디바이스(또는 동일 로컬 네트워크)에 Mosquitto 브로커를 구성하며, 메시지 유실 방지를 위해 <strong>QoS 1</strong>을 기본으로 사용합니다.
+        </div>
+
+        <h3 id="sec-3-1">3.1 관제 디바이스 → 파이카 (명령 하달: <code>start_cmd</code> 통합 프로토콜)</h3>
+        <div class="code-header">
+          <span>Topic: agv/control/cmd (일반 주행 / 재탐색 예시)</span>
+          <span>JSON Payload</span>
+        </div>
+        <pre><code>{
+  <span class="tok-key">"cmd_type"</span>: <span class="tok-str">"PATH"</span>,          <span class="tok-com">// "PATH" | "STOP"</span>
+  <span class="tok-key">"start_cmd"</span>: <span class="tok-str">"S"</span>,            <span class="tok-com">// 수신 즉시 수행할 초기 동작 ("S" | "L" | "R" | "B" | "P")</span>
+  <span class="tok-key">"nodes"</span>: [<span class="tok-str">"N2"</span>, <span class="tok-str">"N6"</span>, <span class="tok-str">"N7"</span>, <span class="tok-str">"N8"</span>, <span class="tok-str">"N12"</span>],
+  <span class="tok-key">"commands"</span>: [<span class="tok-str">"R"</span>, <span class="tok-str">"L"</span>, <span class="tok-str">"S"</span>, <span class="tok-str">"R"</span>, <span class="tok-str">"P"</span>],
+  <span class="tok-key">"timestamp"</span>: <span class="tok-num">1732920000.123</span>
+}</code></pre>
+        <div class="code-header">
+          <span>Topic: agv/control/cmd (후진 복귀 + 우회 통합 전송 예시)</span>
+          <span>JSON Payload</span>
+        </div>
+        <pre><code>{
+  <span class="tok-key">"cmd_type"</span>: <span class="tok-str">"PATH"</span>,
+  <span class="tok-key">"start_cmd"</span>: <span class="tok-str">"B"</span>,            <span class="tok-com">// 수신 즉시 직선 후진 시작 (Heading 유지)</span>
+  <span class="tok-key">"nodes"</span>: [<span class="tok-str">"N2"</span>, <span class="tok-str">"N3"</span>, <span class="tok-str">"N7"</span>, <span class="tok-str">"N8"</span>, <span class="tok-str">"N12"</span>],
+  <span class="tok-key">"commands"</span>: [<span class="tok-str">"L"</span>, <span class="tok-str">"R"</span>, <span class="tok-str">"L"</span>, <span class="tok-str">"R"</span>, <span class="tok-str">"P"</span>],
+  <span class="tok-key">"timestamp"</span>: <span class="tok-num">1732920005.456</span>
+}</code></pre>
+        <ul>
+          <li><strong>일관된 명령 수행 규칙:</strong> 파이카는 메시지 수신 즉시 <code>start_cmd</code>를 1회 수행하고, 이후 전진/후진 여부와 무관하게 교차로 감지 시마다 <code>nodes[i]</code>에 대응하는 <code>commands[i]</code>(<code>"S"</code> 전진, <code>"L"</code> 좌회전 후 전진, <code>"R"</code> 우회전 후 전진, <code>"B"</code> 회전 없이 직선 후진 통과, <code>"P"</code> 정지)를 동일하게 실행합니다.</li>
+          <li><code>cmd_type</code>이 <code>"STOP"</code>일 때: <code>start_cmd</code>는 <code>"P"</code>, <code>nodes</code>와 <code>commands</code>는 빈 배열(<code>[]</code>)로 전송하며 파이카는 수신 즉시 GPIO로 정지합니다.</li>
+          <li>연속 후진(또는 180° 역방향 이동) 시: <code>start_cmd: "B"</code>와 함께 추가 후진이 필요한 경유 교차로의 <code>commands[i]</code>에도 <code>"B"</code>가 배치되며, 완전 고립 시에는 직전 교차로까지만 후진 정지(<code>start_cmd: "B", nodes: ["N2"], commands: ["P"]</code>)합니다.</li>
+          <li>목적지(<code>N12</code>) 도착 시 정지를 위해 정상 경로의 마지막 명령은 항상 <code>"P"</code>로 끝납니다.</li>
+        </ul>
+
+        <h3 id="sec-3-2">3.2 파이카 → 관제 디바이스 (상태 및 크로스체크 위치 보고)</h3>
+        <div class="code-header">
+          <span>Topic: agv/car/status</span>
+          <span>JSON Payload</span>
+        </div>
+        <pre><code>{
+  <span class="tok-key">"state"</span>: <span class="tok-str">"MOVING"</span>,           <span class="tok-com">// "MOVING" | "STOP"</span>
+  <span class="tok-key">"passed_node"</span>: <span class="tok-str">"N2"</span>,         <span class="tok-com">// 마지막으로 감지한 교차로 ID (위치 추론 및 크로스체크용, 없으면 null)</span>
+  <span class="tok-key">"node_seq"</span>: <span class="tok-num">1</span>,               <span class="tok-com">// (선택 권장) 교차로 감지 시마다 1씩 증가하는 이벤트 시퀀스 번호</span>
+  <span class="tok-key">"timestamp"</span>: <span class="tok-num">1732920000.456</span>
+}</code></pre>
+        <ul>
+          <li><strong>발행 주기 및 역할:</strong> 파이카는 일정 주기(예: <code>0.2초</code> ~ <code>0.5초</code>)로 상태를 발행하여 관제 링버퍼를 갱신하며, <code>passed_node</code>는 관제 비전 모델이 추적한 현재 노드와 대조하는 크로스체크(및 비전 가림 시 폴백)에 활용됩니다.</li>
+        </ul>
+      </section>
+
+      <!-- Section 4 -->
+      <section id="sec-4">
+        <h2>4. 구현 지시서 (모듈 구조 및 설정)</h2>
+        <p>QA 과정에서 파라미터 튜닝, ROI 방식 비교 검증, 추론 모델 및 파이카 통신 결합이 용이하도록 아래의 디렉터리 및 모듈 구조로 구현합니다.</p>
+
+        <div class="code-header">
+          <span>Directory Structure</span>
+          <span>control_logic/</span>
+        </div>
+        <pre><code>control_logic/
+├── config.py           <span class="tok-com"># QA 튜닝용 하이퍼파라미터, ROI 모드, 녹화/MQTT 설정 집중 관리</span>
+├── vision_interface.py <span class="tok-com"># 파이카메라 추론 결과 패킷(VisionInferencePacket) 및 스트림 프로토콜</span>
+├── roi_base.py         <span class="tok-com"># 공통 PolygonROI / ROIMap 데이터 모델 및 다각형 중첩 판정</span>
+├── roi_hardcoded.py    <span class="tok-com"># 고정 카메라 탑뷰 픽셀 기반 12개 노드 / 17개 섹터 Polygon ROI 모듈</span>
+├── roi_homography.py   <span class="tok-com"># 4점 원근 변환(Homography) 자동 그리드 생성 및 JSON 로드/캘리브레이션 모듈</span>
+├── map_graph.py        <span class="tok-com"># 3x4 그리드 그래프, 장애물 디바운싱, 비전 기반 차량 위치 추적 및 크로스체크</span>
+├── ring_buffer.py      <span class="tok-com"># 고정 크기 링버퍼 (COMM_TIMEOUT 기반 NONE/STOP 포화 및 통신 복원 감지)</span>
+├── path_planner.py     <span class="tok-com"># BFS 최단 경로 탐색 및 (start_cmd + nodes/commands 1:1 매칭) 변환</span>
+├── state_machine.py    <span class="tok-com"># NORMAL / DETOUR_WAIT / BLOCKED_WAIT / REVERSING FSM 제어</span>
+├── mqtt_client.py      <span class="tok-com"># paho-mqtt 기반 송수신 래퍼 및 JSON 직렬화 (오프라인 Mock 지원)</span>
+├── visualizer.py       <span class="tok-com"># OpenCV 오버레이 렌더링 및 헤드리스 주행 영상 자동 녹화(VideoWriter)</span>
+├── qa_logger.py        <span class="tok-com"># 콘솔 및 타임스탬프 파일 로그 핸들러 설정</span>
+├── orchestrator.py     <span class="tok-com"># 하위 모듈 조립, 콜백 연결 및 생명주기 관리(ControlOrchestrator)</span>
+├── demo_simulator.py   <span class="tok-com"># 개발/QA 검증용 가상 장애물·차량 주행 단독 시뮬레이터</span>
+└── main.py             <span class="tok-com"># 전체 5단계 관제 아키텍처 파이프라인 흐름만 보여주는 최상위 진입점</span></code></pre>
+
+        <h3 id="sec-4-1">4.1 <code>config.py</code> 필수 분리 파라미터 (QA 튜닝 항목)</h3>
+        <p>로직 내부에 하드코딩하지 않고 반드시 <code>config.py</code>로 분리하여 관리해야 하는 값들입니다.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 30%;">파라미터명</th>
+                <th style="width: 22%;">기본값 (예시)</th>
+                <th style="width: 48%;">설명</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>START_NODE</code> / <code>GOAL_NODE</code></td>
+                <td><code>"N1"</code> / <code>"N12"</code></td>
+                <td>고정 출발지 및 목적지 노드 ID</td>
+              </tr>
+              <tr>
+                <td><code>INIT_HEADING</code></td>
+                <td><code>"E"</code> (또는 <code>"S"</code>)</td>
+                <td>출발 직전 파이카의 초기 진행 방향</td>
+              </tr>
+              <tr>
+                <td><code>ROI_MODE</code></td>
+                <td><code>"HARDCODED"</code></td>
+                <td>ROI 매핑 방식 선택 (<code>"HARDCODED"</code> | <code>"HOMOGRAPHY"</code>)</td>
+              </tr>
+              <tr>
+                <td><code>DETOUR_THRESHOLD</code></td>
+                <td><code>2</code></td>
+                <td>우회 대기(<code>DETOUR_WAIT</code>) 판단 기준 추가 섹터 수 (동일 거리는 즉시 변경)</td>
+              </tr>
+              <tr>
+                <td><code>OBSTACLE_ON_FRAMES</code></td>
+                <td><code>5</code></td>
+                <td>장애물 연속 감지 시 차단(<code>BLOCKED</code>) 전환 프레임 임계값</td>
+              </tr>
+              <tr>
+                <td><code>OBSTACLE_OFF_FRAMES</code></td>
+                <td><code>5</code></td>
+                <td>장애물 연속 미감지 시 해제(<code>OPEN</code>) 전환 프레임 임계값</td>
+              </tr>
+              <tr>
+                <td><code>RING_BUFFER_SIZE</code></td>
+                <td><code>4</code> (권장 <code>3~5</code>)</td>
+                <td>정지 포화 및 통신 끊김 판단을 위한 고정 링버퍼 크기</td>
+              </tr>
+              <tr>
+                <td><code>STATUS_POLL_INTERVAL</code></td>
+                <td><code>0.2</code></td>
+                <td>링버퍼 갱신 주기 (초 단위)</td>
+              </tr>
+              <tr>
+                <td><code>COMM_TIMEOUT</code></td>
+                <td><code>1.0</code></td>
+                <td>파이카 상태 미수신 시 <code>NONE</code> 기록으로 전환하는 통신 타임아웃 (초 단위)</td>
+              </tr>
+              <tr>
+                <td><code>DISPLAY_ENABLED</code> / <code>RECORD_VIDEO</code></td>
+                <td><code>False</code> / <code>True</code></td>
+                <td>디버그 모니터 실시간 출력 여부 및 주행 오버레이 녹화 파일 자동 저장 여부</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-4-2">4.2 구현 시 주의사항</h3>
+        <div class="caution-item">
+          <div class="caution-num">1</div>
+          <div>
+            <strong>스레드 안전성 (Thread Safety)</strong><br />
+            <code>mqtt_client.py</code>의 메시지 수신 콜백 스레드와 <code>main.py</code>의 비전 추론/제어 루프가 <code>ring_buffer</code> 및 위치 상태를 공유하므로 <code>threading.Lock</code>을 반드시 적용합니다.
+          </div>
+        </div>
+        <div class="caution-item">
+          <div class="caution-num">2</div>
+          <div>
+            <strong>비전-로직 디커플링 (Decoupling)</strong><br />
+            비전 모델의 추론 결과를 직접 제어 로직에 종속시키지 않고, <code>update_vision(obstacle_bboxes, agv_bboxes)</code> 형태의 표준 인터페이스로 분리하여 추론 모델 온보딩 및 가상 시나리오 시뮬레이션이 용이하도록 구현합니다.
+          </div>
+        </div>
+        <div class="caution-item">
+          <div class="caution-num">3</div>
+          <div>
+            <strong>로그 및 녹화 기록 (QA 추적성 확보)</strong><br />
+            실시간 디스플레이 없이도 사후 분석과 튜닝이 가능하도록 상태 전이 시점, 비전-MQTT 노드 크로스체크 결과, 경로 재계산 내역, MQTT 송수신 페이로드를 타임스탬프 파일 로그 및 오버레이 녹화 영상으로 기록합니다.
+          </div>
+        </div>
+        <div class="caution-item">
+          <div class="caution-num">4</div>
+          <div>
+            <strong>주석 코딩 컨벤션 (Docstring &amp; Comment Convention)</strong><br />
+            협업자가 별도 구두 설명 없이도 코드를 즉시 파악할 수 있도록 모든 파이썬 파일은 아래 4계층 주석 규격을 준수합니다 (<code>tests/test_control_logic.py</code>에서 AST로 자동 검증).<br />
+            • <strong>모듈 상단:</strong> <code>모듈이름</code>, <code>역할</code>, <code>주요구성</code>, <code>연동모듈</code><br />
+            • <strong>클래스 / 데이터클래스 / Enum / 프로토콜:</strong> <code>클래스이름</code>, <code>기능</code>, <code>주요속성</code>, <code>주요메서드</code>(해당 시)<br />
+            • <strong>함수 / 메서드:</strong> <code>함수이름</code>, <code>기능</code>, <code>인자</code>, <code>리턴값</code><br />
+            • <strong>상수 구역:</strong> 파일 상단 <code>[상수구역]</code> 블록 주석으로 의미·단위·수정 시점 명시
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        물류센터 자율주행 로봇 관제 디바이스 로직 명세서 및 구현 지시서
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

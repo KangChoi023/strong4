@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MQTT 통신 규약 v0.6</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f6;
+  --border: #e2e5ea;
+  --text: #16191f;
+  --muted: #5b6270;
+  --primary: #1f3a8a;
+  --accent: #2563eb;
+  --ok: #0f8a5f;
+  --ok-bg: #e6f6ef;
+  --keep: #2557c7;
+  --keep-bg: #e8effc;
+  --pend: #b45309;
+  --pend-bg: #fdf1e2;
+  --bad: #c2362f;
+  --bad-bg: #fcebea;
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+  --dim: 0.28;
+  --f-plan: #f59e0b;
+  --f-base: #22c55e;
+  --f-start: #38bdf8;
+  --f-list: #c084fc;
+  --f-seq: #fb7185;
+  --f-node: #2dd4bf;
+  --f-state: #facc15;
+  --f-rej: #f87171;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1116; --surface: #161a21; --surface-2: #1d222b; --border: #2a303b;
+    --text: #e6e9ee; --muted: #9aa3b2; --primary: #8fb0ff; --accent: #6d9bff;
+    --ok: #4ade9a; --ok-bg: #12312a; --keep: #86a8ff; --keep-bg: #18264a;
+    --pend: #fbbf6a; --pend-bg: #3a2814; --bad: #ff8f87; --bad-bg: #3b1a19; --code-bg: #0a0d12;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1116; --surface: #161a21; --surface-2: #1d222b; --border: #2a303b;
+  --text: #e6e9ee; --muted: #9aa3b2; --primary: #8fb0ff; --accent: #6d9bff;
+  --ok: #4ade9a; --ok-bg: #12312a; --keep: #86a8ff; --keep-bg: #18264a;
+  --pend: #fbbf6a; --pend-bg: #3a2814; --bad: #ff8f87; --bad-bg: #3b1a19; --code-bg: #0a0d12;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-padding-top: 72px; }
+body {
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  background: var(--bg); color: var(--text);
+  line-height: 1.7; font-size: 15.5px;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+code, pre { font-family: "JetBrains Mono", "D2Coding", Consolas, monospace; }
+
+/* ---------- top bar ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+.topbar-inner { max-width: 1320px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 10px 20px; flex-wrap: wrap; }
+.brand { font-weight: 800; font-size: 15px; color: var(--primary); white-space: nowrap; }
+.brand small { color: var(--muted); font-weight: 600; margin-left: 6px; }
+.roles { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+.roles span.lbl { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
+.role-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.role-btn[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--surface); }
+.theme-btn { border: none; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 13px; padding: 5px 8px; }
+
+/* ---------- layout ---------- */
+.layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+.toc { position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; padding: 24px 14px 40px; border-right: 1px solid var(--border); }
+.toc a { display: block; padding: 6px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 13.5px; font-weight: 500; }
+.toc a:hover { background: var(--surface-2); color: var(--primary); }
+.toc a.active { background: var(--keep-bg); color: var(--primary); font-weight: 700; }
+.toc .num { display: inline-block; width: 22px; font-variant-numeric: tabular-nums; }
+.toc-select { display: none; width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); margin-bottom: 12px; }
+main { padding: 28px 36px 120px; min-width: 0; }
+
+section.page { display: none; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 28px 32px; min-height: 60vh; }
+section.page.on { display: block; }
+h2 { font-size: 21px; letter-spacing: -0.015em; margin-bottom: 6px; }
+h2 .num { color: var(--accent); margin-right: 8px; }
+.lead { color: var(--muted); margin-bottom: 18px; }
+h3 { font-size: 16px; margin: 26px 0 10px; }
+p { margin-bottom: 10px; }
+ul, ol { margin: 0 0 12px 22px; }
+li { margin-bottom: 4px; }
+a { color: var(--accent); }
+code { font-size: 0.88em; background: var(--surface-2); border: 1px solid var(--border); padding: 1px 5px; border-radius: 5px; }
+
+.pager { display: flex; justify-content: space-between; gap: 10px; margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--border); }
+.pager a { text-decoration: none; font-weight: 600; font-size: 14px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-2); }
+.pager a:hover { border-color: var(--accent); color: var(--accent); }
+.pager .sp { flex: 1; }
+
+.badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; white-space: nowrap; vertical-align: 1px; }
+.b-ok { background: var(--ok-bg); color: var(--ok); }
+.b-keep { background: var(--keep-bg); color: var(--keep); }
+.b-pend { background: var(--pend-bg); color: var(--pend); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 6px 0 14px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+/* ---------- tables ---------- */
+.tw { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin: 10px 0 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { background: var(--surface-2); text-align: left; font-weight: 700; padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+td.c, th.c { text-align: center; }
+.grid-table td { text-align: center; }
+.grid-table td:first-child { text-align: left; font-weight: 600; }
+.x-ok { color: var(--ok); font-weight: 700; }
+.x-no { color: var(--bad); font-weight: 700; }
+.x-later { color: var(--keep); font-weight: 700; }
+
+/* ---------- code ---------- */
+pre { background: var(--code-bg); color: var(--code-text); padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: 13px; line-height: 1.6; margin: 8px 0 14px; }
+pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; }
+.k { font-weight: 700; }
+.k-plan { color: var(--f-plan); } .k-base { color: var(--f-base); } .k-start { color: var(--f-start); }
+.k-list { color: var(--f-list); } .k-seq { color: var(--f-seq); } .k-node { color: var(--f-node); }
+.k-state { color: var(--f-state); } .k-rej { color: var(--f-rej); } .k-other { color: #93c5fd; }
+.fname { font-family: "JetBrains Mono", Consolas, monospace; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+.fname::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; background: var(--fc, #93c5fd); }
+
+/* ---------- diagram ---------- */
+.diagram { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 12px 0 16px; overflow-x: auto; }
+.diagram svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.floor { background: #eef2f6; border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin: 12px 0 8px; overflow-x: auto; }
+.floor svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.caption { font-size: 12.5px; color: var(--muted); text-align: center; margin-top: 8px; }
+svg text { font-family: inherit; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
+.map-legend i { display: inline-block; width: 22px; height: 0; border-top: 4px solid; vertical-align: 4px; margin-right: 6px; }
+.map-legend i.dash { border-top-style: dashed; }
+
+/* ---------- cards & details ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 10px 0 16px; }
+.mini { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: var(--bg); }
+.mini h4 { font-size: 14.5px; margin-bottom: 6px; }
+.mini p, .mini li { font-size: 14px; }
+.rows { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 10px 0 16px; }
+.callout { border-left: 4px solid var(--accent); background: var(--keep-bg); padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 12px 0; font-size: 14.5px; }
+.callout.warn { border-color: var(--pend); background: var(--pend-bg); }
+details.dec { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: var(--surface); }
+details.dec > summary { list-style: none; cursor: pointer; padding: 12px 16px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+details.dec > summary::-webkit-details-marker { display: none; }
+details.dec > summary::before { content: "▸"; color: var(--muted); width: 12px; }
+details.dec[open] > summary::before { content: "▾"; }
+details.dec > summary .ttl { font-weight: 700; }
+details.dec > summary .res { color: var(--muted); font-size: 14px; }
+details.dec .body { padding: 2px 18px 14px 38px; font-size: 14.5px; }
+.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 14px; }
+.vs > div { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.vs h4 { font-size: 14.5px; margin-bottom: 8px; }
+.vs .pro::before { content: "장점 "; font-weight: 700; color: var(--ok); }
+.vs .con::before { content: "단점 "; font-weight: 700; color: var(--bad); }
+.vs p { font-size: 14px; }
+
+.step { display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 10px; padding: 8px 0; border-top: 1px dashed var(--border); }
+.step:first-child { border-top: none; }
+.step .no { width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: var(--surface); font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+.step .who { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.step pre { margin: 6px 0 2px; }
+
+.todo li { list-style: none; margin-left: -22px; padding-left: 26px; position: relative; }
+.todo li::before { content: ""; position: absolute; left: 4px; top: 6px; width: 13px; height: 13px; border: 1.5px solid var(--muted); border-radius: 3px; }
+
+/* ---------- role highlighting ---------- */
+body[data-role] [data-roles] { transition: opacity .15s; }
+body[data-role="sys"] [data-roles]:not([data-roles~="sys"]),
+body[data-role="ctl"] [data-roles]:not([data-roles~="ctl"]),
+body[data-role="drv"] [data-roles]:not([data-roles~="drv"]) { opacity: var(--dim); }
+body[data-role="sys"] [data-roles~="sys"],
+body[data-role="ctl"] [data-roles~="ctl"],
+body[data-role="drv"] [data-roles~="drv"] { box-shadow: inset 3px 0 0 var(--accent); }
+.role-note { display: none; font-size: 13.5px; margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; background: var(--keep-bg); color: var(--keep); font-weight: 600; }
+body[data-role] .role-note { display: block; }
+
+footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 16px; }
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; }
+  .toc { display: none; }
+  .toc-select { display: block; }
+  main { padding: 16px 16px 80px; }
+  section.page { padding: 22px 18px; }
+  .vs { grid-template-columns: 1fr; }
+  .roles { margin-left: 0; }
+}
+@media print {
+  body { background: #fff; font-size: 12.5px; }
+  .topbar, .toc, .toc-select, .pager, .role-note { display: none !important; }
+  .layout { display: block; }
+  main { padding: 0; }
+  section.page { display: block !important; border: none; padding: 10px 0; break-after: page; min-height: 0; }
+  pre, .floor { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body[data-role] [data-roles] { opacity: 1 !important; box-shadow: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">MQTT 통신 규약 <small>v0.6 · 2026-12-03</small></div>
+    <div class="roles" role="group" aria-label="역할별 보기">
+      <span class="lbl">역할별 보기</span>
+      <button class="role-btn" data-role-btn="" aria-pressed="true">전체</button>
+      <button class="role-btn" data-role-btn="sys" aria-pressed="false">차량 시스템</button>
+      <button class="role-btn" data-role-btn="ctl" aria-pressed="false">관제 시스템</button>
+      <button class="role-btn" data-role-btn="drv" aria-pressed="false">차량 제어</button>
+      <button class="theme-btn" id="themeBtn" type="button">화면 테마</button>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="목차" id="toc"></nav>
+
+<main>
+<select class="toc-select" id="tocSelect" aria-label="페이지 이동"></select>
+<p class="role-note" id="roleNote"></p>
+
+<!-- ========== 1 시스템 구조 ========== -->
+<section class="page" id="s1" data-title="시스템 구조">
+  <h2><span class="num">1</span>시스템 구조</h2>
+  <p class="lead">관제와 차는 서로 직접 연결하지 않고 둘 다 브로커(192.168.20.36:1883, 관제 Pi)에 접속합니다. 차 안의 코드는 세 층으로 나뉘며, 메시지 형식은 통신 부품 안에서만 다룹니다.</p>
+  <div class="diagram">
+    <svg viewBox="0 0 900 330" width="900" role="img" aria-label="관제, 브로커, 차량 세 층 구조도">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+      </defs>
+      <g data-roles="ctl">
+        <rect x="20" y="96" width="190" height="130" rx="12" fill="var(--surface)" stroke="var(--keep)" stroke-width="2"/>
+        <text x="115" y="126" text-anchor="middle" font-weight="800" font-size="15" fill="var(--text)">관제 시스템</text>
+        <text x="115" y="148" text-anchor="middle" font-size="12.5" fill="var(--muted)">관제 Pi · 3인칭 비전</text>
+        <text x="115" y="176" text-anchor="middle" font-size="12.5" fill="var(--text)">경로 계산 · 링버퍼</text>
+        <text x="115" y="196" text-anchor="middle" font-size="12.5" fill="var(--text)">명령 발행 · 상태 수신</text>
+      </g>
+      <rect x="262" y="120" width="128" height="82" rx="12" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+      <text x="326" y="152" text-anchor="middle" font-weight="800" font-size="14" fill="var(--text)">브로커</text>
+      <text x="326" y="173" text-anchor="middle" font-size="12" fill="var(--muted)">Mosquitto</text>
+      <line x1="212" y1="146" x2="258" y2="146" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
+      <line x1="258" y1="176" x2="212" y2="176" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
+      <text x="235" y="138" text-anchor="middle" font-size="10.5" fill="var(--muted)">cmd</text>
+      <text x="235" y="192" text-anchor="middle" font-size="10.5" fill="var(--muted)">status</text>
+      <rect x="430" y="20" width="450" height="292" rx="14" fill="none" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="5 5"/>
+      <text x="446" y="42" font-size="12.5" font-weight="700" fill="var(--muted)">차량 (파이카 Raspberry Pi)</text>
+      <g data-roles="sys">
+        <rect x="450" y="60" width="410" height="66" rx="10" fill="var(--surface)" stroke="var(--ok)" stroke-width="2"/>
+        <text x="466" y="86" font-weight="800" font-size="14" fill="var(--text)">① 통신 부품 · control_mqtt/</text>
+        <text x="466" y="108" font-size="12.5" fill="var(--muted)">접속 · 수신 · 검증 · 대기칸 · 경로 보관 · 상태 보고</text>
+      </g>
+      <g>
+        <rect x="450" y="146" width="410" height="66" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+        <text x="466" y="172" font-weight="800" font-size="14" fill="var(--text)">② 실행 규칙 · route_exec/</text>
+        <text x="466" y="194" font-size="12.5" fill="var(--muted)">수락/거부 판단 · start_cmd 실행 · 교차로 행동 실행</text>
+      </g>
+      <g data-roles="drv">
+        <rect x="450" y="232" width="410" height="66" rx="10" fill="var(--surface)" stroke="var(--pend)" stroke-width="2"/>
+        <text x="466" y="258" font-weight="800" font-size="14" fill="var(--text)">③ 이동 로직 · car_control_mqtt.py</text>
+        <text x="466" y="280" font-size="12.5" fill="var(--muted)">라인트레이싱 · 교차로 진입·회전·탈출 · 후진 · 비상정지</text>
+      </g>
+      <line x1="392" y1="160" x2="446" y2="96" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
+      <line x1="655" y1="128" x2="655" y2="142" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
+      <line x1="655" y1="214" x2="655" y2="228" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
+      <text x="668" y="139" font-size="10.5" fill="var(--muted)">take_pending · pop_next</text>
+      <text x="668" y="225" font-size="10.5" fill="var(--muted)">기존 동작 함수 호출 · 훅 2곳</text>
+    </svg>
+    <p class="caption">그림 1. 메시지 형식이 바뀌어도 ②·③은 거의 영향을 받지 않도록 층을 나눔</p>
+  </div>
+  <div class="tw"><table>
+    <tr><th>층</th><th>하는 일</th><th>하지 않는 일</th></tr>
+    <tr data-roles="sys"><td>① 통신 부품<br><code>car/control_mqtt/</code></td><td>브로커 접속·재접속, 명령 수신·형식 검증·중복 걸러내기, 대기칸 보관, 경로 리스트 보관과 꺼내기, 상태 보고</td><td>받은 행동을 언제 실행할지 판단</td></tr>
+    <tr><td>② 실행 규칙<br><code>car/route_exec/</code></td><td>대기 경로의 수락·거부 판단, 수락 시 교체 지시와 첫 행동 실행, 교차로 도착 시 행동 실행</td><td>네트워크 통신, 모터 직접 제어</td></tr>
+    <tr data-roles="drv"><td>③ 이동 로직<br><code>car/car_control_mqtt.py</code></td><td>라인트레이싱, 교차로 진입·회전·탈출, 후진, 비상정지</td><td>경로·통신 처리 (훅 2곳만 둠)</td></tr>
+    <tr data-roles="ctl"><td>관제 시스템</td><td>3인칭 비전, 경로 계산, 링버퍼 감시, 명령 발행, 상태 해석</td><td>차 내부 동작 판단</td></tr>
+  </table></div>
+</section>
+
+<!-- ========== 2 처리 규칙 ========== -->
+<section class="page" id="s2" data-title="처리 규칙">
+  <h2><span class="num">2</span>처리 규칙</h2>
+  <p class="lead">1장의 각 층이 메시지를 받고 보낼 때 지키는 규칙입니다. 필드 이름의 정확한 형식은 4장 메시지 사전, 행동 값은 5장 코드 사전에 있습니다.</p>
+
+  <h3>차가 명령을 받을 때</h3>
+  <div class="diagram">
+    <svg viewBox="0 0 900 180" width="900" role="img" aria-label="명령 수신 처리 흐름">
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker></defs>
+      <g data-roles="sys">
+        <rect x="10" y="20" width="250" height="140" rx="12" fill="var(--surface)" stroke="var(--ok)" stroke-width="2"/>
+        <text x="26" y="44" font-weight="800" font-size="13.5" fill="var(--text)">① 통신 부품 (MQTT 스레드)</text>
+        <text x="26" y="70" font-size="12.5" fill="var(--text)">1. 형식 검증 → 틀리면 버림</text>
+        <text x="26" y="94" font-size="12.5" fill="var(--text)">2. plan_id ≤ 받은 최대 → 버림</text>
+        <text x="26" y="118" font-size="12.5" fill="var(--text)">3. 대기칸에 저장 (1칸, 최신만)</text>
+        <text x="26" y="142" font-size="11.5" fill="var(--muted)">리스트는 아직 그대로</text>
+      </g>
+      <line x1="262" y1="90" x2="302" y2="90" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar2)"/>
+      <text x="282" y="82" text-anchor="middle" font-size="10.5" fill="var(--muted)">take_pending</text>
+      <rect x="306" y="20" width="300" height="140" rx="12" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+      <text x="322" y="44" font-weight="800" font-size="13.5" fill="var(--text)">② 실행 규칙 (메인 루프, 매 주기)</text>
+      <text x="322" y="70" font-size="12.5" fill="var(--text)">1. STOP 또는 start_cmd P → 항상 수락</text>
+      <text x="322" y="94" font-size="12.5" fill="var(--text)">2. base_node_seq ≠ node_seq → 거부</text>
+      <text x="322" y="118" font-size="12.5" fill="var(--text)">3. 판단표로 start_cmd 실행 가능 확인</text>
+      <text x="322" y="142" font-size="11.5" fill="var(--muted)">거부해도 기존 경로로 계속 주행</text>
+      <line x1="608" y1="64" x2="648" y2="52" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#ar2)"/>
+      <line x1="608" y1="118" x2="648" y2="128" stroke="var(--bad)" stroke-width="1.6" marker-end="url(#ar2)"/>
+      <rect x="652" y="20" width="238" height="58" rx="10" fill="var(--ok-bg)" stroke="var(--ok)"/>
+      <text x="666" y="44" font-weight="800" font-size="13" fill="var(--ok)">수락 → accept()</text>
+      <text x="666" y="64" font-size="12" fill="var(--text)">리스트 교체 + start_cmd 실행</text>
+      <rect x="652" y="100" width="238" height="58" rx="10" fill="var(--bad-bg)" stroke="var(--bad)"/>
+      <text x="666" y="124" font-weight="800" font-size="13" fill="var(--bad)">거부 → reject(이유)</text>
+      <text x="666" y="144" font-size="12" fill="var(--text)">대기 경로 버림, 기존 리스트 유지</text>
+    </svg>
+    <p class="caption">그림 2. 경로 수신의 2단계 처리 (항목 4)</p>
+  </div>
+
+  <h3>판단표: start_cmd를 받은 순간의 차 상태 × 행동</h3>
+  <div class="tw"><table class="grid-table">
+    <tr><th>차 상태</th><th class="c">S</th><th class="c">L / R</th><th class="c">B</th><th class="c">P</th></tr>
+    <tr data-roles="drv"><td>교차로 대기 <code>J_HOLD</code></td><td class="x-ok">직진</td><td class="x-ok">회전</td><td class="x-ok">후진 통과</td><td class="x-ok">정지</td></tr>
+    <tr data-roles="drv"><td>정지, 교차로 위 <code>STOP</code></td><td class="x-ok">직진</td><td class="x-ok">회전</td><td class="x-ok">후진 통과</td><td class="x-ok">정지</td></tr>
+    <tr data-roles="drv"><td>정지, 섹터 위 <code>STOP</code> · 비상정지 중</td><td class="x-ok">출발</td><td class="x-no">거부</td><td class="x-ok">후진 출발</td><td class="x-ok">정지</td></tr>
+    <tr data-roles="drv"><td>전진 주행 <code>DRIVE</code> <code>STEER</code></td><td>계속</td><td class="x-no">거부</td><td class="x-ok">즉시 후진</td><td class="x-ok">즉시 정지</td></tr>
+    <tr data-roles="drv"><td>후진 주행 <code>R_DRIVE</code> <code>R_STEER</code></td><td class="x-ok">전진 전환</td><td class="x-no">거부</td><td>계속</td><td class="x-ok">즉시 정지</td></tr>
+    <tr data-roles="drv"><td>교차로 진입 중 <code>J_VERIFY</code> <code>J_APPROACH</code></td><td>계속</td><td class="x-no">거부</td><td class="x-no">거부</td><td class="x-ok">즉시 정지</td></tr>
+    <tr data-roles="drv"><td>회전·탈출 중 <code>J_TURN</code> <code>J_SETTLE</code> <code>J_EXIT</code> <code>R_EXIT</code></td><td class="x-later">끝나고 실행</td><td class="x-no">거부</td><td class="x-later">끝나고 실행</td><td class="x-ok">즉시 정지</td></tr>
+  </table></div>
+  <ul style="font-size:14.5px">
+    <li><b>R1</b> start_cmd는 수락 즉시 1회 실행한다.</li>
+    <li><b>R2</b> nodes[0]은 수락 후 처음 도착하는 교차로다. 새 계획을 받으면 리스트 맨 앞부터 다시 꺼낸다.</li>
+    <li><b>R3</b> 교차로 위가 아니면 L/R은 거부한다. (길 한가운데서 회전하면 라인을 잃음)</li>
+    <li><b>R4</b> 회전·탈출 중에 받은 행동은 그 동작이 끝난 뒤 실행한다. P는 예외로 즉시.</li>
+    <li>교차로 진입 중에 받은 계획은 지금 들어가는 교차로가 nodes[0]이 된다.</li>
+    <li>달리는 중에 온 B도 즉시 후진한다 (7장 추가 평가: 원안 유지).</li>
+  </ul>
+
+  <h3>차가 교차로에 도착했을 때</h3>
+  <div class="tw"><table>
+    <tr><th>pop_next() 결과</th><th>차 동작</th><th>보고되는 상태</th></tr>
+    <tr data-roles="drv sys"><td>(노드, S/L/R/B)</td><td>그 행동 실행</td><td>MOVING, passed_node = 그 노드, node_seq +1</td></tr>
+    <tr data-roles="drv sys"><td>(노드, P), 남은 것 없음</td><td>목적지 도착 정지</td><td>STOP</td></tr>
+    <tr data-roles="drv sys"><td>(노드, P), 남은 것 있음</td><td>관제가 시킨 정지</td><td>STOP</td></tr>
+    <tr data-roles="drv sys"><td>None (리스트 빔)</td><td>교차로에서 대기</td><td>STOP, node_seq +1, passed_node = null (항목 3)</td></tr>
+  </table></div>
+
+  <h3>차가 지키는 원칙</h3>
+  <div class="cards">
+    <div class="mini" data-roles="drv sys"><h4>통신이 끊겨도 계속 주행</h4><p>마지막으로 받은 리스트대로 진행합니다. 끊겨도 차를 세우지 않으며 통신 부품이 자동으로 다시 접속합니다.</p></div>
+    <div class="mini" data-roles="drv"><h4>스스로 멈춰도 경로 유지</h4><p>비상정지, 후진 중 라인 놓침 등 차가 스스로 멈춘 경우 리스트와 진행 위치는 그대로입니다. 관제가 보낸 STOP만 리스트를 비웁니다.</p></div>
+    <div class="mini" data-roles="drv"><h4>비상정지는 차가 판단</h4><p>즉시 정지하고 위험이 일정 시간 사라져야 재출발합니다(디바운싱). 전진만 막고 후진은 허용합니다. 비상정지 중에는 STOP으로 보고합니다.</p></div>
+    <div class="mini" data-roles="drv"><h4>출발은 N1 교차로 위에서</h4><p>N1 앞 라인에서 출발하면 N1을 첫 교차로로 세어 모든 행동이 한 칸씩 밀립니다.</p></div>
+  </div>
+
+  <h3>관제가 명령을 보낼 때</h3>
+  <div class="tw"><table>
+    <tr><th>규칙</th><th>내용</th></tr>
+    <tr data-roles="ctl"><td>plan_id 매기기</td><td>프로그램 시작 시 <code>int(time.time())</code>로 정하고 계획을 보낼 때마다 1씩 올림. 재시작해도 이전보다 커짐</td></tr>
+    <tr data-roles="ctl"><td>base_node_seq</td><td>계획을 보내기 직전에 받은 최신 상태의 node_seq. 장애물을 처음 본 시점의 값을 쓰면 그사이 차가 교차로를 지나 거부되기 쉬움</td></tr>
+    <tr data-roles="ctl"><td>첫 교차로</td><td>차가 섹터를 달리는 중이면 nodes[0] = 다음에 도착할 교차로, 교차로에 서 있으면 지금 교차로의 행동은 start_cmd</td></tr>
+    <tr data-roles="ctl"><td>마지막 행동</td><td>정상 경로의 commands 마지막은 항상 P</td></tr>
+    <tr data-roles="ctl"><td>후진 방향</td><td>B로 지나간 교차로에서도 차체는 원래 방향을 보고 있음. 다음 회전 방향은 그 기준으로 계산</td></tr>
+    <tr data-roles="ctl"><td>재계산 (항목 5)</td><td>last_reject.plan_id가 보낸 번호면 즉시, 1.5초 안에 상태의 plan_id가 보낸 번호로 안 바뀌면 유실로 보고 재계산. 재계산 계획은 항상 새 plan_id와 최신 node_seq. 이유별 처리는 7장 원영 님 조율 사항</td></tr>
+  </table></div>
+
+  <h3>관제가 상태를 해석할 때</h3>
+  <div class="tw"><table>
+    <tr><th>규칙</th><th>내용</th></tr>
+    <tr data-roles="ctl"><td>통신 두절</td><td>마지막 상태 수신 후 1.5초(보고 주기 0.5초의 3배)가 지나면 NONE으로 기록. 1.0초면 메시지 1개만 빠져도 두절로 오판함</td></tr>
+    <tr data-roles="ctl"><td>막힘(비상정지) 판단</td><td>링버퍼가 STOP으로 포화되면 판단. 보고 0.5초 기준 약 1초 정지면 포화됨. 너무 이르면 링버퍼를 늘림</td></tr>
+    <tr data-roles="ctl"><td>막힘으로 세지 않는 STOP</td><td>목적지 도착, 관제가 보낸 STOP·P, 리스트를 다 써서 교차로 대기</td></tr>
+    <tr data-roles="ctl"><td>passed_node가 null</td><td>리스트가 빈 채로 교차로에 멈춤 (항목 3). node_seq는 올라가 있음. 직전 노드·방향·지도로 현재 교차로를 추정해 그 기준으로 재계산</td></tr>
+    <tr data-roles="ctl"><td>계획 확인 (항목 5)</td><td>상태의 plan_id가 보낸 번호면 적용됨, last_reject.plan_id가 보낸 번호면 거부됨. STOP 뒤에는 plan_id가 null</td></tr>
+    <tr data-roles="ctl"><td>위치 추적</td><td>passed_node·node_seq로 추적. node_seq가 2 이상 건너뛰면 통신 부품이 빠진 노드를 순서대로 먼저 보내 줌(최대 5개)</td></tr>
+  </table></div>
+</section>
+
+<!-- ========== 3 토픽 ========== -->
+<section class="page" id="s3" data-title="토픽 목록">
+  <h2><span class="num">3</span>토픽 목록</h2>
+  <p class="lead">토픽은 두 개뿐입니다. 이름은 초기 명세서와 현재 control_mqtt를 그대로 씁니다.</p>
+  <div class="tw"><table>
+    <tr><th>토픽</th><th>방향</th><th class="c">QoS</th><th>보내는 시점</th><th>비고</th></tr>
+    <tr data-roles="ctl sys"><td><code>agv/control/cmd</code></td><td>관제 → 차</td><td class="c">1</td><td>새 경로를 정했을 때, 정지시킬 때</td><td>QoS 1은 최소 1번 전달이라 같은 메시지가 두 번 올 수 있음 → plan_id로 걸러냄</td></tr>
+    <tr data-roles="ctl sys"><td><code>agv/car/status</code></td><td>차 → 관제</td><td class="c">1</td><td>0.5초마다 + 보고 내용이 바뀌는 즉시</td><td>브로커와 끊긴 동안은 보내지 않음 (재접속 후 옛 상태가 몰려가지 않게)</td></tr>
+  </table></div>
+  <div class="callout">차 꺼짐 알림 토픽(LWT, online/offline)은 두지 않습니다. 상태 보고가 1.5초 넘게 끊기면 관제가 통신 두절로 판단하며, 배터리·Wi-Fi 끊김에서는 이쪽이 더 빠릅니다. (항목 6)</div>
+</section>
+
+<!-- ========== 4 메시지 사전 ========== -->
+<section class="page" id="s4" data-title="메시지 사전">
+  <h2><span class="num">4</span>메시지 사전</h2>
+  <p class="lead">예시를 먼저 보고 아래 표에서 필드별 뜻을 찾으면 됩니다. 필드마다 색을 정해 두어, 예시와 표에서 같은 색은 같은 필드입니다.</p>
+
+  <h3>관제 → 차 : <code>agv/control/cmd</code></h3>
+  <pre><code class="json">{
+  "cmd_type": "PATH",
+  "plan_id": 1764700001,
+  "base_node_seq": 0,
+  "start_cmd": "S",
+  "nodes": ["N2", "N6", "N7", "N8", "N12"],
+  "commands": ["R", "L", "S", "R", "P"],
+  "timestamp": 1764700000.123
+}</code></pre>
+  <pre><code class="json">{ "cmd_type": "STOP", "plan_id": 1764700002 }</code></pre>
+  <div class="tw"><table>
+    <tr><th>필드</th><th>자료형</th><th>필수</th><th>허용 값</th><th>의미</th></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:#93c5fd">cmd_type</span></td><td>문자열</td><td>선택 (없으면 PATH)</td><td><code>PATH</code> <code>STOP</code></td><td>PATH는 새 계획, STOP은 즉시 정지하고 계획을 버림</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-plan)">plan_id</span> <span class="badge b-ok">변경</span></td><td>정수</td><td>PATH는 필수<br>STOP은 선택</td><td>이전보다 큰 수</td><td>계획 번호. 관제가 시작할 때 현재 시각(초)으로 정하고 계획마다 1씩 올림. 차는 지금까지 받은 가장 큰 번호보다 작거나 같으면 무시 (거부한 계획 번호도 포함)</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-base)">base_node_seq</span> <span class="badge b-ok">신규</span></td><td>정수</td><td>PATH는 필수</td><td>0 이상</td><td>관제가 계산 기준으로 삼은 차의 node_seq. 관제는 마지막으로 받은 node_seq를 그대로 넣음. 차의 node_seq와 다르면 거부</td></tr>
+    <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-start)">start_cmd</span></td><td>문자열</td><td>PATH는 필수</td><td><code>S</code> <code>L</code> <code>R</code> <code>B</code> <code>P</code></td><td>받아들인 즉시 지금 자리에서 1회 실행할 행동 (STOP이면 P로 간주)</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-list)">nodes</span></td><td>문자열 리스트</td><td>PATH는 필수</td><td><code>N1</code>~<code>N12</code></td><td>받아들인 뒤 만날 교차로 순서. nodes[0]은 수락 후 처음 도착하는 교차로</td></tr>
+    <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-list)">commands</span></td><td>문자열 리스트</td><td>PATH는 필수</td><td><code>S</code> <code>L</code> <code>R</code> <code>B</code> <code>P</code></td><td>각 교차로에서 할 행동. nodes와 길이가 같고 같은 인덱스끼리 짝. 정상 경로의 마지막은 P</td></tr>
+    <tr data-roles="ctl"><td><span class="fname">timestamp</span></td><td>실수</td><td>선택</td><td>유닉스 시각(초)</td><td>로그용. 판단에는 쓰지 않음</td></tr>
+  </table></div>
+
+  <h3>차 → 관제 : <code>agv/car/status</code></h3>
+  <pre><code class="json">{
+  "state": "MOVING",
+  "passed_node": "N2",
+  "node_seq": 1,
+  "plan_id": 1764700001,
+  "last_reject": null,
+  "timestamp": 1764700003.456
+}</code></pre>
+  <p style="font-size:14px;color:var(--muted)">계획을 거부한 뒤에는 last_reject가 채워집니다.</p>
+  <pre><code class="json">  "last_reject": { "plan_id": 1764700002, "reason": "STALE_BASE_NODE_SEQ" }</code></pre>
+  <div class="tw"><table>
+    <tr><th>필드</th><th>자료형</th><th>의미</th></tr>
+    <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-state)">state</span></td><td>문자열</td><td><code>MOVING</code> 또는 <code>STOP</code>. 판정 규칙은 5장. 관제 링버퍼의 입력</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-node)">passed_node</span></td><td>문자열 또는 null</td><td>마지막으로 도착한 교차로 이름. 출발 전, 리스트가 빈 채로 교차로에 멈췄을 때는 null <span class="badge b-ok">변경</span></td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-seq)">node_seq</span></td><td>정수</td><td>출발 후 도착한 교차로 수. 경로가 바뀌어도 초기화하지 않고, 리스트가 비어 있어도 교차로에 멈추면 올림 <span class="badge b-ok">변경</span></td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname">timestamp</span></td><td>실수</td><td>보낸 시각. 로그용</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-plan)">plan_id</span> <span class="badge b-ok">추가</span></td><td>정수 또는 null</td><td>지금 실행 중인 계획 번호. 관제가 자기 계획이 받아들여졌는지 확인. STOP 뒤와 출발 전에는 null</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-rej)">last_reject</span> <span class="badge b-ok">추가</span></td><td>객체 또는 null</td><td>마지막으로 거부한 계획 <code>{"plan_id", "reason"}</code>. 이유 값은 5장</td></tr>
+  </table></div>
+</section>
+
+<!-- ========== 5 코드 사전 ========== -->
+<section class="page" id="s5" data-title="코드 사전">
+  <h2><span class="num">5</span>코드 사전</h2>
+
+  <h3>행동 값 (start_cmd, commands)</h3>
+  <div class="tw"><table>
+    <tr><th class="c">값</th><th>이름</th><th>차 동작</th><th>사용하는 차 함수</th></tr>
+    <tr data-roles="drv ctl"><td class="c"><code>S</code></td><td>직진</td><td>교차로를 그대로 지나 전진. 섹터에서는 출발 또는 계속</td><td><code>start_exit</code>, <code>start_follow</code></td></tr>
+    <tr data-roles="drv ctl"><td class="c"><code>L</code></td><td>좌회전</td><td>교차로에서 제자리 좌회전 후 전진. 교차로 위에서만 가능</td><td><code>start_turn("LEFT")</code></td></tr>
+    <tr data-roles="drv ctl"><td class="c"><code>R</code></td><td>우회전</td><td>교차로에서 제자리 우회전 후 전진. 교차로 위에서만 가능</td><td><code>start_turn("RIGHT")</code></td></tr>
+    <tr data-roles="drv ctl"><td class="c"><code>B</code></td><td>후진</td><td>회전 없이 직선 후진, 차체 방향 유지. 후진으로 도착해도 교차로 중심에 맞춰 멈춤</td><td><code>start_reverse_exit</code>, <code>start_reverse</code></td></tr>
+    <tr data-roles="drv ctl"><td class="c"><code>P</code></td><td>정지</td><td>즉시 정지. 리스트 마지막의 P는 목적지 도착</td><td><code>stop_all</code></td></tr>
+  </table></div>
+
+  <h3>메시지 종류 (cmd_type)</h3>
+  <div class="tw"><table>
+    <tr><th>표현</th><th>의미</th><th>차 동작</th><th>쓰는 곳</th></tr>
+    <tr data-roles="ctl sys"><td><code>cmd_type: STOP</code></td><td>멈추고 계획을 버림</td><td>정지, 리스트 비움, 받은 최대 plan_id는 유지</td><td>우회 대기·완전 차단 대기처럼 다음 경로를 아직 모를 때</td></tr>
+    <tr data-roles="ctl sys"><td><code>PATH</code> + <code>start_cmd: P</code></td><td>멈추되 이 계획을 들고 대기</td><td>정지, 새 리스트 보관</td><td>멈춘 뒤 갈 길을 미리 정해 둔 경우 (드묾)</td></tr>
+  </table></div>
+
+  <h3>상태 값 (state) 판정</h3>
+  <p>모터가 도는지가 아니라 "정상 주행 과정이 이어지는 중인가"로 판정합니다. 교차로 확인(0.08초)·회전 후 안정화(0.1초)의 짧은 정지도 통과 과정이므로 MOVING입니다.</p>
+  <div class="tw"><table>
+    <tr><th>보고 값</th><th>car_control_mqtt.py 상태</th></tr>
+    <tr data-roles="drv sys ctl"><td><span class="badge b-keep">MOVING</span></td><td><code>DRIVE</code> <code>STEER</code> <code>R_DRIVE</code> <code>R_STEER</code> <code>J_VERIFY</code> <code>J_APPROACH</code> <code>J_TURN</code> <code>J_SETTLE</code> <code>J_EXIT</code> <code>R_EXIT</code></td></tr>
+    <tr data-roles="drv sys ctl"><td><span class="badge b-pend">STOP</span></td><td><code>J_HOLD</code> (할 일 없이 교차로 대기), <code>STOP</code>, 그리고 상태 이름과 무관하게 <b>비상정지 중</b>(estop_active)</td></tr>
+  </table></div>
+
+  <h3>거부 이유 값</h3>
+  <p>route_exec가 대기 경로를 거부할 때의 이유입니다. 거부해도 차는 기존 경로로 계속 갑니다. 이유는 상태 메시지의 last_reject로 관제에 보고됩니다 (항목 5).</p>
+  <div class="tw"><table>
+    <tr><th>값</th><th>언제</th><th>상태</th></tr>
+    <tr data-roles="ctl sys"><td><code>STALE_BASE_NODE_SEQ</code></td><td>base_node_seq가 차의 node_seq와 다름 (관제 계산 중 차가 교차로를 더 지남)</td><td><span class="badge b-ok">결정</span></td></tr>
+    <tr data-roles="ctl sys"><td><code>TURN_OUTSIDE_JUNCTION</code></td><td>교차로 위가 아닌데 start_cmd가 L/R</td><td><span class="badge b-ok">결정</span></td></tr>
+    <tr data-roles="ctl sys"><td><code>BUSY_JUNCTION_ENTRY</code></td><td>교차로 진입 중(약 0.4초)에 start_cmd가 B</td><td><span class="badge b-ok">결정</span></td></tr>
+  </table></div>
+  <p style="font-size:14px;color:var(--muted)">형식 오류, 지금까지 받은 최대 이하의 plan_id는 통신 부품이 조용히 버리며 거부로 보고하지 않습니다.</p>
+</section>
+
+<!-- ========== 6 시나리오 ========== -->
+<section class="page" id="s6" data-title="시나리오">
+  <h2><span class="num">6</span>시나리오</h2>
+  <p class="lead">세트장 바닥(천장 카메라 시야) 위에 차의 움직임과 계획을 그렸습니다. 차는 N1에서 동쪽을 보고 출발하며, 노드 옆 네모는 그 교차로에서 실행할 행동입니다. plan_id는 예시 값입니다.</p>
+  <div id="scenarios"></div>
+</section>
+
+<!-- ========== 7 결정 및 논의 ========== -->
+<section class="page" id="s7" data-title="결정 및 논의 사항">
+  <h2><span class="num">7</span>결정 및 논의 사항</h2>
+  <p class="lead">12/3 동비 님과 13개 항목을 모두 정했습니다. 원안에서 바꾼 <b>결정</b> 6개(1·2·3·4·5·6)와 검토 후 원안을 그대로 쓰는 <b>검토 내용</b> 7개(7·8·9·10·11·12·추가)입니다. 관제 구현에 걸리는 6가지는 원영 님과 조율합니다.</p>
+  <h3>결정 사항 (동비 님과 합의)</h3>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--ok)"></span>결정 (원안에서 바꿈)</span>
+    <span><span class="dot" style="background:var(--keep)"></span>검토 내용 (원안 유지)</span>
+  </div>
+  <div id="decisions"></div>
+  <h3>논의 사항 (원영 님과 조율)</h3>
+  <p>관제가 규약을 어떻게 쓸지에 대한 제안입니다. 펼쳐서 제안과 근거를 보고, 확인할 것에 답해 주세요.</p>
+  <div id="coord"></div>
+</section>
+
+<!-- ========== 8 역할별 할 일 ========== -->
+<section class="page" id="s8" data-title="역할별 할 일">
+  <h2><span class="num">8</span>역할별 할 일</h2>
+  <div class="rows">
+    <div class="mini" data-roles="sys">
+      <h4>차량 시스템 · control_mqtt (동비)</h4>
+      <ul class="todo">
+        <li>handle_payload(): 검증 후 리스트를 바꾸지 말고 대기칸(1칸)에 저장 (항목 4)</li>
+        <li>take_pending(), accept(cmd) 추가, take_start_cmd() 삭제 (항목 4)</li>
+        <li>parse_payload(): PATH의 plan_id·base_node_seq 필수 검증 (항목 1·2)</li>
+        <li>중복 검사를 "지금까지 받은 최대 plan_id(max_plan_id) 이하면 무시"로. 형식이 맞는 PATH를 받으면 바로 최대값 갱신, 거부돼도 내리지 않음 (항목 1)</li>
+        <li>pop_next(): 리스트가 비어도 node_seq +1, 이름 null, 이력에 빈 칸 (항목 3)</li>
+        <li>reject(cmd, reason) 추가, snapshot에 last_reject (항목 5)</li>
+        <li>status_reporter: 상태에 plan_id·last_reject, 즉시 보고 키와 빠진 노드 보충에도 두 칸 (항목 5)</li>
+        <li>위 변경에 맞춰 tests 수정·추가 (수정 요청서 참고)</li>
+      </ul>
+    </div>
+    <div class="mini" data-roles="ctl">
+      <h4>관제 시스템 (원영)</h4>
+      <ul class="todo">
+        <li>agv/control/cmd 발행, agv/car/status 구독 (QoS 1)</li>
+        <li>plan_id: 시작 시 int(time.time()), 계획마다 +1</li>
+        <li>base_node_seq: 계획을 보내기 직전의 최신 node_seq</li>
+        <li>정상 경로 마지막은 P, 다음 경로를 모를 땐 cmd_type STOP</li>
+        <li>COMM_TIMEOUT 1.5초, 링버퍼 크기·주기를 보고 0.5초에 맞춤</li>
+        <li>도착·관제가 보낸 정지·리스트 소진 대기는 막힘으로 세지 않기</li>
+        <li>last_reject 즉시 재계산, 1.5초 미반영 재계산, 3회 연속 실패 시 STOP (항목 5)</li>
+        <li>passed_node가 null이면 지도·방향으로 현재 노드 추정 (항목 3)</li>
+        <li>세부는 7장 원영 님 조율 사항</li>
+      </ul>
+    </div>
+    <div class="mini" data-roles="drv">
+      <h4>차량 제어 · 이동 로직</h4>
+      <ul class="todo">
+        <li>approach_step 끝에서 route_exec.on_junction(self) 호출</li>
+        <li>메인 루프에서 매 주기 route_exec.tick(car) 호출</li>
+        <li>시작·종료 시 cmd_receiver·status_reporter start()/stop()</li>
+        <li>stop_all에서 "교차로에서 멈췄는지" 기록 (경로는 지우지 않음)</li>
+        <li>비상정지: 경로 유지한 채 모터만 정지, estop_active 값 제공</li>
+        <li>비상정지: 즉시 정지·지연 재출발, 전진만 막고 후진 허용</li>
+        <li>실차 테스트 때 N1 교차로 위에서 출발</li>
+      </ul>
+    </div>
+    <div class="mini">
+      <h4>실행 규칙 · route_exec (최강)</h4>
+      <ul class="todo">
+        <li>take_pending → 수락·거부 판단 → accept / reject</li>
+        <li>base_node_seq와 node_seq 비교</li>
+        <li>판단표(R1~R4) 구현, 회전 중 보류 행동 실행</li>
+        <li>교차로 도착 시 pop_next 결과 실행</li>
+        <li>상태 보고용 state 값(비상정지 우선) 제공</li>
+        <li>차 없이 돌아가는 규칙 테스트</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 9 용어 ========== -->
+<section class="page" id="s9" data-title="용어 정리">
+  <h2><span class="num">9</span>용어 정리</h2>
+  <div class="tw"><table>
+    <tr><th>용어</th><th>뜻</th></tr>
+    <tr><td>브로커</td><td>메시지를 받아 구독자에게 나눠 주는 중계 프로그램. 여기서는 관제 Pi의 Mosquitto</td></tr>
+    <tr><td>토픽</td><td>메시지를 올리는 주제별 칸. 보내는 쪽은 발행(publish), 받는 쪽은 구독(subscribe)</td></tr>
+    <tr><td>QoS 1</td><td>최소 1번 전달 보장. 같은 메시지가 두 번 올 수 있음</td></tr>
+    <tr><td>계획 (plan)</td><td>관제가 보내는 start_cmd + nodes + commands 묶음. 길과 각 지점의 행동을 함께 담음</td></tr>
+    <tr><td>섹터</td><td>두 교차로 사이의 통로 (예: S_N2_N6)</td></tr>
+    <tr><td>node_seq</td><td>출발 후 차가 도착한 교차로 수. 관제와 차가 "지금 몇 번째 교차로 다음인가"를 맞추는 기준</td></tr>
+    <tr><td>base_node_seq</td><td>관제가 계획을 계산할 때 기준으로 삼은 node_seq</td></tr>
+    <tr><td>대기칸</td><td>검증을 통과했지만 아직 수락·거부가 정해지지 않은 계획 1개를 두는 자리</td></tr>
+    <tr><td>링버퍼</td><td>관제가 최근 상태 몇 개를 고정 크기로 기록하는 구조. 같은 값으로 가득 차면 포화</td></tr>
+    <tr><td>디바운싱</td><td>판정이 깜빡이지 않도록 일정 시간 연속돼야 상태를 바꾸는 방식</td></tr>
+    <tr><td>LWT</td><td>접속이 비정상으로 끊기면 브로커가 대신 보내 주는 메시지. 이번 규약에서는 쓰지 않음</td></tr>
+  </table></div>
+</section>
+
+<footer>MQTT 통신 규약 v0.6 · 2026-12-03 · 결정이 바뀌면 버전을 올려 다시 배포합니다</footer>
+</main>
+</div>
+
+<script>
+(function () {
+  // ---------- decisions data ----------
+  var ITEMS = [
+    { n: "1", t: "경로 번호", s: "ok", roles: "sys ctl", res: "plan_id 필수, 관제는 시각 기반으로 시작해 증가, 차는 지금까지 받은 최대 이하면 무시",
+      orig: "plan_id 없어도 됨. 있으면 직전 값과 같을 때만 중복으로 무시",
+      why: ["관제가 \"내 계획이 적용됐나\"를 확인하려면 번호가 필요함 (항목 5)", "같은 섹터에서 계획 A → B를 연달아 보낸 뒤 A가 재전송되면, 같은 번호만 비교해서는 옛 계획 A로 되돌아감 → 작거나 같으면 무시", "비교 기준은 현재·대기 계획이 아니라 지금까지 받은 최대 번호: 거부한 계획이 재전송으로 다시 와도 또 판단하지 않음 (한 번호는 한 번만 판단, 거부는 최종). 숫자 하나만 들고 있으면 돼서 더 단순함", "관제 재시작 시 번호가 1부터 다시 시작하면 새 계획을 버리게 됨 → 시각 기반 시작 번호로 해결", "이름은 control_mqtt의 plan_id를 그대로 씀 (초안의 path_id 폐기)"],
+      where: "parse_payload 필수 검증, 중복 검사 조건, 관련 테스트" },
+    { n: "2", t: "기준 번호", s: "ok", roles: "sys ctl", res: "base_node_seq 추가, 차의 node_seq와 다르면 거부하고 기존 경로 유지",
+      orig: "없음",
+      why: ["관제가 계산하는 수백 ms 사이 차가 교차로를 하나 더 지나면 계획이 한 칸 밀림", "장애물이 교차로 근처에 나타나는 우회 시연 장면에서 오히려 자주 생김 (6장 시나리오 2 변형)", "노드 이름 비교는 후진 복귀처럼 같은 노드를 두 번 지날 때 구분 못 함", "항목 4(B)가 있어야 거부해도 멈추지 않음"],
+      where: "parse_payload 검증, route_exec 비교 1줄, 관제가 필드 채움" },
+    { n: "3", t: "교차로 개수 세기", s: "ok", roles: "sys ctl", res: "리스트가 비어도 교차로에 멈추면 node_seq +1, passed_node는 null, 이력에 빈 칸",
+      orig: "리스트에서 꺼냈을 때만 node_seq +1",
+      why: ["정상 경로는 마지막이 P라 평소엔 안 생기지만, 교차로 오인식으로 행동을 미리 써버리면 진짜 마지막 교차로에서 리스트가 비어 있음", "기존 방식이면 차는 교차로를 하나 더 지났는데 개수가 그대로라, 관제가 옛 위치 기준으로 짠 계획이 항목 2 확인을 통과함 → 행동이 한 칸 밀림", "변경하면 node_seq = 차가 실제로 멈춘 교차로 수. 관제는 null 보고로 '계획에 없는 교차로에 섰다'는 걸 알고, 옛 기준 계획은 거부됨", "오인식 자체를 고치는 건 아님. 카운터를 정직하게 유지하는 것까지", "이력에 빈 칸을 넣는 이유: 빠진 노드 보충이 '이력 마지막 = 지금 node_seq'를 전제로 거꾸로 셈"],
+      where: "cmd_receiver.pop_next 4줄, 테스트 기대값. 관제는 null 처리(원영 님 조율). route_exec 변경 없음" },
+    { n: "4", t: "경로 교체 시점", s: "ok", roles: "sys", res: "통신 부품은 검증 후 대기, route_exec가 수락하면 교체",
+      orig: "수신 즉시 리스트 교체, 메인 루프는 start_cmd만 꺼내 감",
+      why: ["섹터에서 L이 오면 거부해야 하는데, 이미 바뀐 리스트로는 기존 경로를 유지할 수 없음 (계속 가면 엉뚱한 회전, 막으려면 정지뿐)", "항목 2의 기준 비교도 리스트가 먼저 바뀌면 의미가 없음", "검증은 통신 부품, 판단은 차 상태를 아는 쪽이라는 역할이 깔끔해짐 (2장 그림 2)", "다른 스레드에서 차 상태를 읽어 판단하는 콜백 방식은 판단과 실제가 어긋날 수 있어 제외"],
+      where: "handle_payload, take_pending/accept 추가, take_start_cmd 삭제, 테스트" },
+    { n: "5", t: "거부 알림", s: "ok", roles: "sys ctl", res: "상태 보고에 plan_id(실행 중인 계획)·last_reject(마지막 거부) 추가",
+      orig: "없음",
+      why: ["항목 2·4로 거부가 실제로 생김. 섹터 약 2초라 관제가 먼 장애물을 보고 우회시킬 때 기준 번호 불일치가 드물지 않음", "알림이 없으면 우회 계획이 거부돼도 관제는 우회 중이라 믿고, 차는 장애물 쪽 기존 경로로 감", "새 토픽 없이 상태 메시지에 두 칸만 추가. 약 80 → 170바이트지만 패킷 1개라 지연 차이 없음", "거부는 즉시, 유실은 1.5초 안에 앎 (보내고 확인하는 구조)", "거부해도 차는 하던 동작과 기존 계획을 그대로 이어감. 거부된 계획은 끝이고, 관제가 최신 위치 기준으로 새로 보냄"],
+      where: "cmd_receiver.reject 추가·snapshot, status_reporter build_status·즉시 보고 키·빠진 노드 보충, 테스트. 관제 재계산은 원영 님 조율" },
+    { n: "6", t: "차 꺼짐 알림", s: "ok", roles: "ctl", res: "넣지 않음 (LWT 미사용)",
+      orig: "없음",
+      why: ["상태 보고 끊김으로 1.5초 안에 두절 감지", "배터리·Wi-Fi 끊김은 LWT가 keepalive만큼 늦음 (30초 설정이면 약 45초)", "관제는 지연과 꺼짐을 같은 \"통신 두절\"로 대응하므로 구분할 이득이 적음"],
+      where: "변경 없음 (나중에 넣으면 status_reporter 약 5줄)" },
+    { n: "7", t: "토픽 이름", s: "keep", roles: "sys ctl", res: "agv/control/cmd, agv/car/status 유지",
+      orig: "같음", why: ["차가 1대라 차량 번호가 들어간 토픽의 실익이 없음", "online 토픽은 항목 6에서 뺌"], where: "변경 없음" },
+    { n: "8", t: "정지 표현", s: "keep", roles: "sys ctl", res: "cmd_type STOP 유지, PATH+P와 의미를 구분해 둘 다 사용",
+      orig: "같음", why: ["STOP = 멈추고 계획 버림, PATH+P = 멈추되 계획 보관 (5장)", "이미 원안과 구현에 있는 표현이라 의미만 문서로 고정"], where: "변경 없음" },
+    { n: "9", t: "STOP 후 리스트", s: "keep", roles: "sys", res: "원안 유지 (항목 1에 흡수): 리스트 비우고 실행 중 plan_id는 null",
+      orig: "리스트 비우고 plan_id도 초기화",
+      why: ["관제가 직접 멈춘 경우는 새 계획을 보낼 것이므로 비워도 됨", "걱정했던 'STOP 직후 옛 계획 재전송'은 항목 1의 받은 최대값이 STOP에도 유지되어 이미 막힘", "_plan_id는 이제 실행 중인 계획 번호(보고용)라, STOP 뒤 null이 '실행 중인 계획 없음'을 정확히 알려 줌"],
+      where: "변경 없음" },
+    { n: "10", t: "상태 보고 내용", s: "keep", roles: "ctl", res: "state, passed_node, node_seq 유지 (+항목 5의 두 칸)",
+      orig: "같음", why: ["초안의 seq는 node_seq와 같은 값", "초안의 index는 관제가 node_seq − base_node_seq로 계산 가능"], where: "변경 없음" },
+    { n: "11", t: "상태 QoS", s: "keep", roles: "", res: "1 유지",
+      orig: "같음", why: ["재접속 때 옛 상태가 몰려가는 문제를 \"끊긴 동안 보내지 않음\"으로 이미 해결", "상태 메시지는 중복돼도 무해"], where: "변경 없음" },
+    { n: "12", t: "교차로 통과 보고", s: "keep", roles: "ctl", res: "상태에 포함 + 빠진 노드 보충 유지",
+      orig: "같음", why: ["빠르게 여러 교차로를 지나도 이력에서 채워 보내므로 놓치지 않음", "별도 이벤트 토픽이 필요 없음"], where: "변경 없음" },
+    { n: "+", t: "비상정지 해제 직후 후진", s: "keep", roles: "ctl drv", res: "원안 유지: 달리는 중에 온 후진(B)도 즉시 수락",
+      orig: "(초기 명세에 없음) 판단표상 달리는 중 B면 즉시 후진",
+      why: ["차이가 생기는 건 비상정지 뒤 장애물이 약 1초 안에 사라져 차가 재출발한 순간뿐이라 시연에서 거의 없음", "멈춰 있을 때만 받으면, 관제가 차 카메라 밖 장애물을 보고 미리 빼는 후진이 막힘", "잘못돼도 한 번 더 돌아가는 시간 손해일 뿐 안전 문제 없음", "필요해지면 route_exec 스위치(B_ONLY_WHEN_STOPPED) 1줄로 바꿀 수 있음"],
+      where: "변경 없음" }
+  ];
+
+  var COORD = [
+    { k: "C1", t: "통신 두절 기준", res: "상태 보고가 1.5초 동안 안 오면 두절",
+      q: "관제가 차와 통신이 끊겼다고 판단하는 시간(COMM_TIMEOUT)을 얼마로 할 것인가",
+      prop: "1.5초. 차는 0.5초마다 + 변화 즉시 상태를 보내므로 3번 연속 안 오면 두절.",
+      why: ["1.0초면 메시지 하나만 늦어도 두절로 오판함", "차 꺼짐 알림(LWT)은 쓰지 않으므로(항목 6) 이 값이 유일한 두절 감지 수단", "차는 통신이 끊겨도 받은 계획대로 계속 주행하므로, 관제는 두절 동안 차 위치를 추정만 함"],
+      check: "관제 링버퍼 주기·크기와 맞는지. 시연장 Wi-Fi에서 실제 지연을 재 보고 조정" },
+    { k: "C2", t: "base_node_seq 채우는 시점", res: "계획을 보내기 직전의 최신 node_seq",
+      q: "base_node_seq에 언제 받은 node_seq를 넣을 것인가",
+      prop: "계획을 만들어 보내기 바로 직전에 받은 최신 상태 메시지의 node_seq.",
+      why: ["차는 섹터 하나를 약 2초에 지남", "직전 값을 쓰면 계산·전송 사이(약 0.1~0.4초)에 교차로를 지나 거부될 확률 약 5~20%", "장애물을 처음 본 시점의 값을 쓰면 링버퍼 약 1초가 더해져 약 55~70%로 뜀", "차는 교차로를 지나면 즉시 보고하므로 관제의 최신 상태는 거의 실시간"],
+      check: "관제 코드에서 계획을 만드는 순간 최신 상태를 다시 읽는 구조인지" },
+    { k: "C3", t: "plan_id 매기기", res: "시작 시 int(time.time()), 계획마다 +1, 재전송도 새 번호",
+      q: "plan_id를 어떻게 매길 것인가",
+      prop: "프로그램 시작 시 int(time.time())로 시작하고 계획을 보낼 때마다 +1. 같은 계획을 다시 보낼 때도 새 번호.",
+      why: ["차는 지금까지 받은 최대 번호 이하를 버림(항목 1). 같은 번호로 재전송하면 차에 닿아도 버려질 수 있음", "시각 기반이라 관제를 재시작해도 이전보다 큰 번호로 시작함"],
+      check: "관제 Pi의 시간이 맞는지 (라즈베리파이는 배터리 시계가 없어 인터넷 시간 동기화 전엔 틀릴 수 있음). 번호가 작게 시작하면 차를 재시작할 때까지 계획이 전부 버려짐" },
+    { k: "C4", t: "거부·유실 처리", res: "기존 재계산 함수로 모으고, 확인 대기 1개, 3회 실패 시 STOP",
+      q: "last_reject를 받거나 1.5초 동안 반영이 안 되면 관제는 어떻게 할 것인가",
+      prop: "이유마다 새 동작을 만들지 말고 기존 '현재 위치 기준 재계산'으로 모음. 상태를 받을 때마다 맨 앞에서 '보낸 계획 확인'을 함.",
+      table: [["STALE_BASE_NODE_SEQ", "차가 교차로를 더 지남", "최신 node_seq 기준으로 재계산"], ["BUSY_JUNCTION_ENTRY", "교차로 진입 중이라 후진 불가", "교차로를 지난 다음 상태를 기다렸다가 재계산"], ["TURN_OUTSIDE_JUNCTION", "섹터 중간에 L/R을 시킴 (관제 버그)", "start_cmd는 S, 회전은 nodes[0]로 재계산하고 로그를 크게 남김"], ["(1.5초 무응답) 유실", "계획이 차에 안 닿음", "최신 위치 기준, 새 번호로 재계산"]],
+      why: ["확인 대기 중인 계획은 하나만 둠. 새로 보내면 대기 대상을 바꿈", "재계산 계획은 항상 새 plan_id와 최신 node_seq", "연속 3번 실패하면 STOP을 보내고 멈춤 (관제·차가 무한히 주고받지 않게)", "상태의 plan_id가 보낸 번호로 바뀌면 적용 확인"],
+      check: "재시도 상한 3회가 적당한지, 기존 관제 흐름(상태 수신 → 지도 갱신 → 막힘 판단 → 재계산)에 확인 단계를 끼울 수 있는지" },
+    { k: "C5", t: "passed_node가 null일 때", res: "직전 노드·방향·지도로 현재 교차로를 추정해 재계산",
+      q: "node_seq가 올랐는데 passed_node가 null인 상태를 받으면 어떻게 할 것인가",
+      prop: "리스트를 다 쓴 채 계획에 없는 교차로에 섰다는 신호. 직전 노드와 진행 방향, 지도로 지금 교차로를 추정하고 그 기준(최신 node_seq)으로 재계산. 추정이 어려우면 STOP 후 판단.",
+      why: ["항목 3으로 생기는 보고 형태", "차는 그 교차로에서 대기(STOP)하므로 급하지 않음", "막힘(비상정지)으로 세면 안 됨"],
+      check: "지도 데이터로 '직전 노드 + 방향 → 다음 노드'를 계산할 수 있는지" },
+    { k: "C6", t: "막힘으로 세지 않는 정지", res: "도착·관제 정지·빈 리스트 대기는 링버퍼에서 제외",
+      q: "링버퍼가 STOP으로 차도 막힘으로 보지 않을 경우를 어떻게 구분할 것인가",
+      prop: "목적지 도착(P 소진), 관제가 보낸 STOP·P, 리스트를 다 써서 교차로 대기(passed_node null 포함)는 막힘이 아님. 그 외 STOP이 약 1초 이어지면 막힘.",
+      why: ["상태 값은 MOVING/STOP 두 가지라 도착과 비상정지가 같은 STOP으로 보임", "관제는 자기가 보낸 계획(마지막 P, STOP 전송 여부)을 알고 있어 구분할 수 있음"],
+      check: "링버퍼 판단 때 '관제가 보낸 계획 상태'를 같이 볼 수 있는지" }
+  ];
+
+  // ---------- scenarios ----------
+  var C = { plan: "#2563EB", old: "#94A3B8", back: "#7C3AED", detour: "#EA580C" };
+  var SCENARIOS = [
+    { t: "시나리오 1 · N1 출발 → N12 도착",
+      map: { paths: [{ pts: ["N1", "N2", "N6", "N7", "N8", "N12"], color: C.plan, off: 0 }],
+             acts: [["N2", "R", C.plan], ["N6", "L", C.plan], ["N7", "S", C.plan], ["N8", "R", C.plan], ["N12", "P", C.plan]],
+             car: { at: "N1", dir: "E" }, marks: [["N1", 1, 1], ["N2", 2, -1], ["N12", 3, -1]] },
+      legend: [[C.plan, "", "계획 (plan_id 1764700001)"]],
+      steps: [
+        { w: "관제 → 차", d: "출발 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700001, base_node_seq: 0, start_cmd: "S", nodes: ["N2", "N6", "N7", "N8", "N12"], commands: ["R", "L", "S", "R", "P"] } },
+        { w: "차 → 관제", d: "N1 교차로 위에서 수락, start_cmd S로 N1 탈출 (N1은 세지 않음). N2 도착 → (N2, R) 우회전, 즉시 보고", j: { state: "MOVING", passed_node: "N2", node_seq: 1 } },
+        { w: "차 → 관제", d: "N6 좌, N7 직진, N8 우 → N12 도착. (N12, P)이고 남은 것 없음 → 도착 정지", j: { state: "STOP", passed_node: "N12", node_seq: 5 } }
+      ] },
+    { t: "시나리오 2 · 섹터 주행 중 경로 변경",
+      map: { paths: [{ pts: ["N1", "N2", ["N2", "N6", 0.45]], color: C.plan, off: 0 },
+                     { pts: [["N2", "N6", 0.45], "N6", "N7", "N8", "N12"], color: C.old, off: -9, dash: true },
+                     { pts: [["N2", "N6", 0.45], "N6", "N10", "N11", "N12"], color: C.detour, off: 9 }],
+             acts: [["N6", "S", C.detour], ["N10", "L", C.detour], ["N11", "S", C.detour], ["N12", "P", C.detour]],
+             car: { at: ["N2", "N6", 0.45], dir: "S" }, obs: ["N6", "N7", 0.5], marks: [[["N2", "N6", 0.45], 1, 1], ["N6", 2, -1]] },
+      legend: [[C.plan, "", "지나온 길"], [C.old, "dash", "기존 계획 (버려짐)"], [C.detour, "", "우회 계획 (plan_id 1764700002)"], ["#DC2626", "", "장애물 (S_N6_N7)"]],
+      steps: [
+        { w: "관제 → 차", d: "S_N2_N6 주행 중(node_seq 1) S_N6_N7 장애물 발견 → 우회 계획 전송", j: { cmd_type: "PATH", plan_id: 1764700002, base_node_seq: 1, start_cmd: "S", nodes: ["N6", "N10", "N11", "N12"], commands: ["S", "L", "S", "P"] } },
+        { w: "차 → 관제", d: "기준 번호 일치, 전진 주행 + S → 수락하고 계속 주행. N6이 새 계획의 0번 → (N6, S) 직진", j: { state: "MOVING", passed_node: "N6", node_seq: 2 } },
+        { w: "변형", d: "계획이 도착하기 전 차가 이미 N6을 지나 좌회전했다면 node_seq는 2 → base_node_seq 1과 달라 STALE_BASE_NODE_SEQ로 거부, 기존 계획으로 계속. 관제는 node_seq 2 기준으로 다시 계산 (항목 2)" }
+      ] },
+    { t: "시나리오 3 · 섹터에서 비상정지 → 후진 복귀 → 우회",
+      map: { paths: [{ pts: ["N1", "N2", ["N2", "N6", 0.5]], color: C.plan, off: 0 },
+                     { pts: [["N2", "N6", 0.5], "N2"], color: C.back, off: 10, dash: true },
+                     { pts: ["N2", "N3", "N7", "N8", "N12"], color: C.detour, off: 9 }],
+             acts: [["N2", "L", C.detour], ["N3", "R", C.detour], ["N7", "L", C.detour], ["N8", "R", C.detour], ["N12", "P", C.detour]],
+             car: { at: ["N2", "N6", 0.5], dir: "S" }, obs: ["N2", "N6", 0.8], marks: [[["N2", "N6", 0.5], 1, -1], ["N2", 2, -1], ["N12", 3, -1]] },
+      legend: [[C.plan, "", "지나온 길"], [C.back, "dash", "B 직선 후진 (차체는 남쪽 유지)"], [C.detour, "", "우회 계획 (plan_id 1764700003)"], ["#DC2626", "", "피규어 (S_N2_N6)"]],
+      steps: [
+        { w: "차 → 관제", d: "S_N2_N6에서 피규어 발견 → 비상정지 (경로 유지), 0.5초마다 STOP 보고. 관제는 약 1초 뒤 링버퍼 포화로 막힘 판단", j: { state: "STOP", passed_node: "N2", node_seq: 1 } },
+        { w: "관제 → 차", d: "직전 교차로 N2 기준 재탐색 → 후진 복귀 + 우회 계획 전송. 차는 멈춰 있으므로 B 수락, 즉시 후진", j: { cmd_type: "PATH", plan_id: 1764700003, base_node_seq: 1, start_cmd: "B", nodes: ["N2", "N3", "N7", "N8", "N12"], commands: ["L", "R", "L", "R", "P"] } },
+        { w: "차 → 관제", d: "후진으로 N2 도착 → (N2, L). 차체는 남쪽을 보고 있으므로 좌회전 = 동쪽 N3. 이후 N3 우, N7 좌, N8 우, N12 도착", j: { state: "STOP", passed_node: "N12", node_seq: 6 } }
+      ] }
+  ];
+
+  // floor geometry (from 세트장 바닥 reference: rails at x 60/300/540/780, y 60/250/440)
+  var XS = [60, 300, 540, 780], YS = [60, 250, 440];
+  function nodeXY(name) { var i = parseInt(name.slice(1), 10) - 1; return [XS[i % 4], YS[Math.floor(i / 4)]]; }
+  function ptXY(p) {
+    if (typeof p === "string") return nodeXY(p);
+    var a = nodeXY(p[0]), b = nodeXY(p[1]), t = p[2];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+  function floorBase() {
+    var s = '<rect x="0" y="0" width="840" height="500" rx="24" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>';
+    YS.forEach(function (y) { s += '<rect x="56" y="' + (y - 4) + '" width="728" height="8" rx="4" fill="#334155"/>'; });
+    XS.forEach(function (x) { s += '<rect x="' + (x - 4) + '" y="56" width="8" height="388" rx="4" fill="#334155"/>'; });
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) {
+      var x = 80 + c * 240, y = YS[r] - 18, n1 = r * 4 + c + 1;
+      s += '<rect x="' + x + '" y="' + y + '" width="200" height="36" rx="6" fill="rgba(132,204,22,0.16)" stroke="#16A34A" stroke-width="2" stroke-dasharray="6 4"/>' +
+        '<text x="' + (x + 100) + '" y="' + (y + 13) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#15803D">S_N' + n1 + "_N" + (n1 + 1) + "</text>";
+    }
+    for (var r2 = 0; r2 < 2; r2++) for (var c2 = 0; c2 < 4; c2++) {
+      var x2 = XS[c2] - 18, y2 = 80 + r2 * 190, a1 = r2 * 4 + c2 + 1;
+      s += '<rect x="' + x2 + '" y="' + y2 + '" width="36" height="150" rx="6" fill="rgba(132,204,22,0.16)" stroke="#16A34A" stroke-width="2" stroke-dasharray="6 4"/>' +
+        '<text x="' + (x2 + 7) + '" y="' + (y2 + 75) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#15803D" transform="rotate(90 ' + (x2 + 7) + " " + (y2 + 75) + ')">S_N' + a1 + "_N" + (a1 + 4) + "</text>";
+    }
+    for (var r3 = 0; r3 < 2; r3++) for (var c3 = 0; c3 < 3; c3++) {
+      var x3 = 100 + c3 * 240, y3 = 90 + r3 * 190;
+      s += '<rect x="' + x3 + '" y="' + y3 + '" width="160" height="130" rx="10" fill="#F5E6C4" stroke="#C9A660" stroke-width="2"/>' +
+        '<text x="' + (x3 + 80) + '" y="' + (y3 + 70) + '" text-anchor="middle" font-size="14" font-weight="500" fill="#6B4F1D">적치 구역</text>';
+    }
+    return s;
+  }
+  function nodesLayer() {
+    var s = "";
+    for (var i = 1; i <= 12; i++) {
+      var p = nodeXY("N" + i);
+      s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="7.5" fill="#FFFFFF" stroke="#334155" stroke-width="3"/>' +
+        '<text x="' + (p[0] + 12) + '" y="' + (p[1] + 18) + '" font-size="11" fill="#475569">N' + i + "</text>";
+    }
+    var g = nodeXY("N12");
+    s += '<circle cx="' + g[0] + '" cy="' + g[1] + '" r="20" fill="none" stroke="#16A34A" stroke-width="4"/>' +
+      '<text x="24" y="34" font-size="13" font-weight="700" fill="#334155">출발</text>' +
+      '<text x="820" y="482" text-anchor="end" font-size="13" font-weight="700" fill="#15803D">목적지 (정지선)</text>' +
+      '<text x="24" y="486" font-size="11" fill="#64748B">천장 카메라 시야 · 노드 N1~N12 · 섹터 17개</text>';
+    return s;
+  }
+  function drawMap(m, id) {
+    var s = '<svg viewBox="0 0 840 500" width="840" role="img"><defs>';
+    m.paths.forEach(function (p, i) {
+      s += '<marker id="' + id + "m" + i + '" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="' + p.color + '"/></marker>';
+    });
+    s += "</defs>" + floorBase();
+    m.paths.forEach(function (p, i) {
+      var pts = p.pts.map(function (q) { var xy = ptXY(q); return (xy[0] + p.off) + "," + (xy[1] + p.off); }).join(" ");
+      s += '<polyline points="' + pts + '" fill="none" stroke="' + p.color + '" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" opacity="0.92"' +
+        (p.dash ? ' stroke-dasharray="12 9"' : "") + ' marker-end="url(#' + id + "m" + i + ')"/>';
+    });
+    s += nodesLayer();
+    if (m.obs) {
+      var o = ptXY(m.obs);
+      s += '<circle cx="' + o[0] + '" cy="' + o[1] + '" r="15" fill="#DC2626" stroke="#FFFFFF" stroke-width="3"/>' +
+        '<text x="' + o[0] + '" y="' + (o[1] + 6) + '" text-anchor="middle" font-size="17" font-weight="800" fill="#FFFFFF">!</text>';
+    }
+    m.acts.forEach(function (a) {
+      var p = nodeXY(a[0]);
+      s += '<rect x="' + (p[0] + 12) + '" y="' + (p[1] - 40) + '" width="26" height="24" rx="6" fill="' + a[2] + '" stroke="#FFFFFF" stroke-width="2"/>' +
+        '<text x="' + (p[0] + 25) + '" y="' + (p[1] - 23) + '" text-anchor="middle" font-size="14" font-weight="800" fill="#FFFFFF">' + a[1] + "</text>";
+    });
+    var c = ptXY(m.car.at), rot = { E: 0, S: 90, W: 180, N: 270 }[m.car.dir];
+    s += '<g transform="translate(' + c[0] + " " + c[1] + ") rotate(" + rot + ')">' +
+      '<rect x="-17" y="-12" width="34" height="24" rx="6" fill="#0F172A" stroke="#FFFFFF" stroke-width="2.5"/>' +
+      '<path d="M5,-7 L14,0 L5,7 z" fill="#FACC15"/></g>';
+    (m.marks || []).forEach(function (k) {
+      var p = ptXY(k[0]), dx = k[2] < 0 ? -34 : 34;
+      s += '<circle cx="' + (p[0] + dx) + '" cy="' + (p[1] - 28) + '" r="12" fill="#1F3A8A" stroke="#FFFFFF" stroke-width="2"/>' +
+        '<text x="' + (p[0] + dx) + '" y="' + (p[1] - 24) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#FFFFFF">' + k[1] + "</text>";
+    });
+    return s + "</svg>";
+  }
+
+  // ---------- helpers ----------
+  var KEYCLS = { plan_id: "k-plan", base_node_seq: "k-base", start_cmd: "k-start", nodes: "k-list", commands: "k-list", node_seq: "k-seq", passed_node: "k-node", state: "k-state", last_reject: "k-rej" };
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function colorize(text) {
+    return esc(text).replace(/"([a-z_]+)"(\s*:)/g, function (m, k, c) { return '<span class="k ' + (KEYCLS[k] || "k-other") + '">"' + k + '"</span>' + c; });
+  }
+  function pretty(o) {
+    // one key per line, arrays kept on one line
+    return "{\n" + Object.keys(o).map(function (k) { return '  "' + k + '": ' + JSON.stringify(o[k]).replace(/","/g, '", "'); }).join(",\n") + "\n}";
+  }
+  function badge(s) {
+    return s === "ok" ? '<span class="badge b-ok">결정</span>' : '<span class="badge b-keep">검토 내용</span>';
+  }
+  function li(arr) { return "<ul>" + arr.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"; }
+
+  // ---------- decisions (merged) ----------
+  var dec = document.getElementById("decisions");
+  ITEMS.forEach(function (it) {
+    var d = document.createElement("details");
+    d.className = "dec";
+    d.id = "dec-" + (it.n === "+" ? "x" : it.n);
+    if (it.roles) d.setAttribute("data-roles", it.roles);
+    var body = "<p><b>원안</b> " + esc(it.orig) + "</p><p><b>" + (it.s === "ok" ? "결정" : "검토 결과") + "</b> " + esc(it.res) + "</p><p><b>이유</b></p>" + li(it.why) + "<p><b>바뀌는 곳</b> " + esc(it.where) + "</p>";
+    d.innerHTML = '<summary><span class="ttl">' + (it.n === "+" ? "추가 평가" : "항목 " + it.n) + " · " + esc(it.t) + "</span>" + badge(it.s) +
+      '<span class="res">' + esc(it.res) + '</span></summary><div class="body">' + body + "</div>";
+    dec.appendChild(d);
+  });
+
+  var co = document.getElementById("coord");
+  COORD.forEach(function (c) {
+    var d = document.createElement("details");
+    d.className = "dec";
+    d.id = "co-" + c.k;
+    d.setAttribute("data-roles", "ctl");
+    var tbl = c.table ? '<div class="tw"><table><tr><th>이유 값</th><th>뜻</th><th>관제 동작</th></tr>' +
+      c.table.map(function (r) { return "<tr><td><code>" + esc(r[0]) + "</code></td><td>" + esc(r[1]) + "</td><td>" + esc(r[2]) + "</td></tr>"; }).join("") + "</table></div>" : "";
+    d.innerHTML = '<summary><span class="ttl">' + c.k + " · " + esc(c.t) + '</span><span class="badge b-pend">조율 필요</span><span class="res">' + esc(c.res) + "</span></summary>" +
+      '<div class="body"><p><b>질문</b> ' + esc(c.q) + "</p><p><b>제안</b> " + esc(c.prop) + "</p>" + tbl + "<p><b>근거</b></p>" + li(c.why) +
+      '<div class="callout warn"><b>확인할 것</b> ' + esc(c.check) + "</div></div>";
+    co.appendChild(d);
+  });
+
+  // ---------- scenarios ----------
+  var sc = document.getElementById("scenarios");
+  SCENARIOS.forEach(function (s, si) {
+    var leg = s.legend.map(function (l) {
+      return l[0] === "#DC2626" ? '<span><span class="dot" style="background:#DC2626;border-radius:50%"></span>' + esc(l[2]) + "</span>"
+        : '<span><i class="' + l[1] + '" style="border-color:' + l[0] + '"></i>' + esc(l[2]) + "</span>";
+    }).join("") + '<span><span class="dot" style="background:#0F172A"></span>차 (노란 삼각형 = 앞)</span>';
+    var steps = s.steps.map(function (st, i) {
+      return '<div class="step"><div class="no">' + (st.w === "변형" ? "!" : i + 1) + '</div><div><div class="who">' + esc(st.w) + "</div><div>" + esc(st.d) + "</div>" +
+        (st.j ? "<pre><code>" + colorize(pretty(st.j)) + "</code></pre>" : "") + "</div></div>";
+    }).join("");
+    var w = document.createElement("div");
+    w.setAttribute("data-roles", "ctl sys drv");
+    w.innerHTML = "<h3>" + esc(s.t) + '</h3><div class="floor">' + drawMap(s.map, "sc" + si) + '</div><div class="map-legend">' + leg + '</div><div class="steps">' + steps + "</div>";
+    sc.appendChild(w);
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("code.json"), function (c) { c.innerHTML = colorize(c.textContent); });
+
+  // ---------- pages ----------
+  var pages = Array.prototype.slice.call(document.querySelectorAll("section.page"));
+  var toc = document.getElementById("toc"), sel = document.getElementById("tocSelect");
+  pages.forEach(function (p, i) {
+    var a = document.createElement("a");
+    a.href = "#" + p.id;
+    a.innerHTML = '<span class="num">' + (i + 1) + "</span>" + esc(p.getAttribute("data-title"));
+    toc.appendChild(a);
+    var o = document.createElement("option");
+    o.value = p.id; o.textContent = (i + 1) + ". " + p.getAttribute("data-title");
+    sel.appendChild(o);
+    var nav = document.createElement("div");
+    nav.className = "pager";
+    nav.innerHTML = (i > 0 ? '<a href="#' + pages[i - 1].id + '">← ' + esc(pages[i - 1].getAttribute("data-title")) + "</a>" : "") + '<span class="sp"></span>' +
+      (i < pages.length - 1 ? '<a href="#' + pages[i + 1].id + '">' + esc(pages[i + 1].getAttribute("data-title")) + " →</a>" : "");
+    p.appendChild(nav);
+  });
+  sel.addEventListener("change", function () { location.hash = sel.value; });
+  function route() {
+    var id = decodeURIComponent(location.hash.slice(1)) || pages[0].id;
+    var el = document.getElementById(id) || pages[0];
+    var page = el.closest("section.page") || pages[0];
+    pages.forEach(function (p) { p.classList.toggle("on", p === page); });
+    Array.prototype.forEach.call(toc.children, function (a) { a.classList.toggle("active", a.getAttribute("href") === "#" + page.id); });
+    sel.value = page.id;
+    if (el !== page) { if (el.tagName === "DETAILS") el.open = true; el.scrollIntoView(); } else { window.scrollTo(0, 0); }
+  }
+  window.addEventListener("hashchange", route);
+  route();
+
+  // ---------- roles ----------
+  var NOTES = {
+    sys: "차량 시스템(control_mqtt) 관련 부분을 강조합니다. 수정 목록은 8장에 있습니다.",
+    ctl: "관제 시스템 관련 부분을 강조합니다. 보내고 해석하는 규칙은 2장 아래쪽, 메시지 형식은 4장에 있습니다.",
+    drv: "차량 제어(이동 로직) 관련 부분을 강조합니다. 판단표와 원칙은 2장, 상태 판정은 5장에 있습니다."
+  };
+  var btns = document.querySelectorAll("[data-role-btn]");
+  function setRole(r) {
+    if (r) document.body.setAttribute("data-role", r); else document.body.removeAttribute("data-role");
+    Array.prototype.forEach.call(btns, function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-role-btn") === (r || ""))); });
+    document.getElementById("roleNote").textContent = r ? NOTES[r] : "";
+    try { localStorage.setItem("mqttRole", r || ""); } catch (e) {}
+  }
+  Array.prototype.forEach.call(btns, function (b) { b.addEventListener("click", function () { setRole(b.getAttribute("data-role-btn")); }); });
+  try { setRole(localStorage.getItem("mqttRole") || ""); } catch (e) {}
+
+  document.getElementById("themeBtn").addEventListener("click", function () {
+    var root = document.documentElement, cur = root.getAttribute("data-theme");
+    var dark = cur ? cur === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.setAttribute("data-theme", dark ? "light" : "dark");
+  });
+
+  window.addEventListener("beforeprint", function () { Array.prototype.forEach.call(document.querySelectorAll("details"), function (d) { d.open = true; }); });
+})();
+</script>
+</body>
+</html>

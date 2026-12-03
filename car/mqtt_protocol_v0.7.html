@@ -264,7 +264,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
       </g>
       <g data-roles="drv">
         <rect x="450" y="232" width="410" height="66" rx="10" fill="var(--surface)" stroke="var(--pend)" stroke-width="2"/>
-        <text x="466" y="258" font-weight="800" font-size="14" fill="var(--text)">③ 이동 로직 · car_control_mqtt.py</text>
+        <text x="466" y="258" font-weight="800" font-size="14" fill="var(--text)">③ 이동 로직 · car_control_mqtt_ver1.py</text>
         <text x="466" y="280" font-size="12.5" fill="var(--muted)">라인트레이싱 · 교차로 진입·회전·탈출 · 후진 · 비상정지</text>
       </g>
       <line x1="392" y1="160" x2="446" y2="96" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ar)"/>
@@ -279,7 +279,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <tr><th>층</th><th>하는 일</th><th>하지 않는 일</th></tr>
     <tr data-roles="sys"><td>① 통신 부품<br><code>car/control_mqtt/</code></td><td>브로커 접속·재접속, 명령 수신·형식 검증·중복 걸러내기, 대기칸 보관, 경로 리스트 보관과 꺼내기, 상태 보고</td><td>받은 행동을 언제 실행할지 판단</td></tr>
     <tr><td>② 실행 규칙<br><code>car/route_exec/</code></td><td>대기 경로의 수락·거부 판단, 수락 시 교체 지시와 첫 행동 실행, 교차로 도착 시 행동 실행</td><td>네트워크 통신, 모터 직접 제어</td></tr>
-    <tr data-roles="drv"><td>③ 이동 로직<br><code>car/car_control_mqtt.py</code></td><td>라인트레이싱, 교차로 진입·회전·탈출, 후진, 비상정지</td><td>경로·통신 처리 (훅 2곳만 둠)</td></tr>
+    <tr data-roles="drv"><td>③ 이동 로직<br><code>car/car_control/car_control_mqtt_ver1.py</code></td><td>라인트레이싱, 교차로 진입·회전·탈출, 후진, 비상정지</td><td>경로·통신 처리 (훅 2곳만 둠)</td></tr>
     <tr data-roles="ctl"><td>관제 시스템</td><td>3인칭 비전, 경로 계산, 링버퍼 감시, 명령 발행, 상태 해석</td><td>차 내부 동작 판단</td></tr>
   </table></div>
 </section>
@@ -391,6 +391,14 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <tr data-roles="ctl sys"><td><code>agv/control/cmd</code></td><td>관제 → 차</td><td class="c">1</td><td>새 경로를 정했을 때, 정지시킬 때</td><td>QoS 1은 최소 1번 전달이라 같은 메시지가 두 번 올 수 있음 → plan_id로 걸러냄</td></tr>
     <tr data-roles="ctl sys"><td><code>agv/car/status</code></td><td>차 → 관제</td><td class="c">1</td><td>0.5초마다 + 보고 내용이 바뀌는 즉시</td><td>브로커와 끊긴 동안은 보내지 않음 (재접속 후 옛 상태가 몰려가지 않게)</td></tr>
   </table></div>
+  <h3>접속 환경</h3>
+  <div class="tw"><table>
+    <tr><th>항목</th><th>값</th><th>비고</th></tr>
+    <tr data-roles="ctl sys"><td>브로커</td><td>Mosquitto 2.x, <code>192.168.20.36:1883</code></td><td>관제 Pi에만 설치. 설정에 <code>listener 1883 0.0.0.0</code>, <code>allow_anonymous true</code> 필요 (기본값은 같은 Pi 안에서만 접속 허용)</td></tr>
+    <tr data-roles="ctl sys"><td>MQTT 버전</td><td>3.1.1</td><td>paho 기본값. control_mqtt가 clean_session을 써서 MQTT 5에서는 연결 오류</td></tr>
+    <tr data-roles="ctl sys"><td>파이썬 라이브러리</td><td><code>paho-mqtt==2.1.0</code></td><td>차 Pi·관제 Pi 동일. ver1은 2.x만 지원</td></tr>
+    <tr data-roles="sys"><td>차 클라이언트</td><td>keepalive 30초, clean_session True</td><td>끊긴 동안 온 명령은 재접속 후 받지 않음 (옛 계획 방지)</td></tr>
+  </table></div>
   <div class="callout">차 꺼짐 알림 토픽(LWT, online/offline)은 두지 않습니다. 상태 보고가 1.5초 넘게 끊기면 관제가 통신 두절로 판단하며, 배터리·Wi-Fi 끊김에서는 이쪽이 더 빠릅니다. (항목 6)</div>
 </section>
 
@@ -414,7 +422,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <tr><th>필드</th><th>자료형</th><th>필수</th><th>허용 값</th><th>의미</th></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:#93c5fd">cmd_type</span></td><td>문자열</td><td>선택 (없으면 PATH)</td><td><code>PATH</code> <code>STOP</code></td><td>PATH는 새 계획, STOP은 즉시 정지하고 계획을 버림</td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-plan)">plan_id</span> <span class="badge b-ok">변경</span></td><td>정수</td><td>PATH는 필수<br>STOP은 선택 (넣으면 새 번호)</td><td>이전보다 큰 수</td><td>계획 번호. 관제가 시작할 때 현재 시각(초)으로 정하고 계획마다 1씩 올림. 차는 지금까지 받은 가장 큰 번호보다 작거나 같으면 무시 (거부한 계획 번호도 포함). STOP도 번호가 있으면 같은 규칙이고, 번호 없는 STOP은 항상 받음</td></tr>
-    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-base)">base_node_seq</span> <span class="badge b-ok">신규</span></td><td>정수</td><td>PATH는 필수</td><td>0 이상</td><td>관제가 계산 기준으로 삼은 차의 node_seq. 관제는 계획을 보내기 직전에 받은 최신 node_seq를 넣음. 차의 node_seq와 다르면 거부 (PATH+P는 정지만 하고 리스트 거부)</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-base)">base_node_seq</span> <span class="badge b-ok">추가</span></td><td>정수</td><td>PATH는 필수</td><td>0 이상</td><td>관제가 계산 기준으로 삼은 차의 node_seq. 관제는 계획을 보내기 직전에 받은 최신 node_seq를 넣음. 차의 node_seq와 다르면 거부 (PATH+P는 정지만 하고 리스트 거부)</td></tr>
     <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-start)">start_cmd</span></td><td>문자열</td><td>PATH는 필수</td><td><code>S</code> <code>L</code> <code>R</code> <code>B</code> <code>P</code></td><td>받아들인 즉시 지금 자리에서 1회 실행할 행동 (STOP이면 P로 간주)</td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-list)">nodes</span></td><td>문자열 리스트</td><td>PATH는 필수</td><td><code>N1</code>~<code>N12</code></td><td>받아들인 뒤 만날 교차로 순서. nodes[0]은 수락 후 처음 도착하는 교차로</td></tr>
     <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-list)">commands</span></td><td>문자열 리스트</td><td>PATH는 필수</td><td><code>S</code> <code>L</code> <code>R</code> <code>B</code> <code>P</code></td><td>각 교차로에서 할 행동. nodes와 길이가 같고 같은 인덱스끼리 짝. 정상 경로의 마지막은 P</td></tr>
@@ -437,9 +445,9 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <tr data-roles="ctl sys drv"><td><span class="fname" style="--fc:var(--f-state)">state</span></td><td>문자열</td><td><code>MOVING</code> 또는 <code>STOP</code>. 판정 규칙은 5장. 관제 링버퍼의 입력</td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-node)">passed_node</span></td><td>문자열 또는 null</td><td>마지막으로 도착한 교차로 이름. 출발 전, 리스트가 빈 채로 교차로에 멈췄을 때는 null <span class="badge b-ok">변경</span></td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-seq)">node_seq</span></td><td>정수</td><td>출발 후 도착한 교차로 수. 경로가 바뀌어도 초기화하지 않고, 리스트가 비어 있어도 교차로에 멈추면 올림 <span class="badge b-ok">변경</span></td></tr>
-    <tr data-roles="ctl sys"><td><span class="fname">timestamp</span></td><td>실수</td><td>보낸 시각. 로그용</td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-plan)">plan_id</span> <span class="badge b-ok">추가</span></td><td>정수 또는 null</td><td>지금 실행 중인 계획 번호. 관제가 자기 계획이 받아들여졌는지 확인. STOP 뒤와 출발 전에는 null</td></tr>
     <tr data-roles="ctl sys"><td><span class="fname" style="--fc:var(--f-rej)">last_reject</span> <span class="badge b-ok">추가</span></td><td>객체 또는 null</td><td>마지막으로 거부한 계획 <code>{"plan_id", "reason"}</code>. 이유 값은 5장</td></tr>
+    <tr data-roles="ctl sys"><td><span class="fname">timestamp</span></td><td>실수</td><td>보낸 시각. 로그용</td></tr>
   </table></div>
 </section>
 
@@ -467,7 +475,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
   <h3>상태 값 (state) 판정</h3>
   <p>모터가 도는지가 아니라 "정상 주행 과정이 이어지는 중인가"로 판정합니다. 교차로 확인(0.08초)·회전 후 안정화(0.1초)의 짧은 정지도 통과 과정이므로 MOVING입니다.</p>
   <div class="tw"><table>
-    <tr><th>보고 값</th><th>car_control_mqtt.py 상태</th></tr>
+    <tr><th>보고 값</th><th>car_control_mqtt_ver1.py 상태</th></tr>
     <tr data-roles="drv sys ctl"><td><span class="badge b-keep">MOVING</span></td><td><code>DRIVE</code> <code>STEER</code> <code>R_DRIVE</code> <code>R_STEER</code> <code>J_VERIFY</code> <code>J_APPROACH</code> <code>J_TURN</code> <code>J_SETTLE</code> <code>J_EXIT</code> <code>R_EXIT</code></td></tr>
     <tr data-roles="drv sys ctl"><td><span class="badge b-pend">STOP</span></td><td><code>J_HOLD</code> (할 일 없이 교차로 대기), <code>STOP</code>, 그리고 상태 이름과 무관하게 <b>비상정지 중</b>(estop_active)</td></tr>
   </table></div>
@@ -478,7 +486,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <tr><th>값</th><th>언제</th><th>상태</th></tr>
     <tr data-roles="ctl sys"><td><code>STALE_BASE_NODE_SEQ</code></td><td>base_node_seq가 차의 node_seq와 다름 (관제 계산 중 차가 교차로를 더 지남). PATH+P도 해당하며 이때 차는 멈추기는 함</td><td><span class="badge b-ok">결정</span></td></tr>
     <tr data-roles="ctl sys"><td><code>TURN_OUTSIDE_JUNCTION</code></td><td>교차로 위가 아닌데 start_cmd가 L/R</td><td><span class="badge b-ok">결정</span></td></tr>
-    <tr data-roles="ctl sys"><td><code>BUSY_JUNCTION_ENTRY</code></td><td>교차로 진입 중(약 0.4초)에 start_cmd가 B</td><td><span class="badge b-ok">결정</span></td></tr>
+    <tr data-roles="ctl sys"><td><code>BUSY_JUNCTION_ENTRY</code></td><td>교차로 진입 중(확인 0.08초 + 진입 0.25초, 약 0.3초)에 start_cmd가 B</td><td><span class="badge b-ok">결정</span></td></tr>
   </table></div>
   <p style="font-size:14px;color:var(--muted)">형식 오류, 지금까지 받은 최대 이하의 plan_id는 통신 부품이 조용히 버리며 거부로 보고하지 않습니다.</p>
 </section>
@@ -511,12 +519,12 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
   <h2><span class="num">8</span>역할별 할 일</h2>
   <div class="rows">
     <div class="mini" data-roles="sys">
-      <h4>차량 시스템 · control_mqtt (동비)</h4>
+      <h4>차량 시스템 · control_mqtt (동비) · <span class="badge b-ok">완료 PR #29</span></h4>
       <ul class="todo">
         <li>handle_payload(): 검증 후 리스트를 바꾸지 말고 대기칸(1칸)에 저장 (항목 4)</li>
         <li>take_pending(), accept(cmd) 추가, take_start_cmd() 삭제 (항목 4)</li>
         <li>parse_payload(): PATH의 plan_id·base_node_seq 필수 검증 (항목 1·2)</li>
-        <li>중복 검사를 "지금까지 받은 최대 plan_id(max_plan_id) 이하면 무시"로. 형식이 맞는 PATH를 받으면 바로 최대값 갱신, 거부돼도 내리지 않음 (항목 1)</li>
+        <li>중복 검사를 "지금까지 받은 최대 plan_id(max_plan_id) 이하면 무시"로. 번호 있는 STOP도 포함. 대기칸에 넣을 때 최대값 갱신, 거부돼도 내리지 않음 (항목 1)</li>
         <li>pop_next(): 리스트가 비어도 node_seq +1, 이름 null, 이력에 빈 칸 (항목 3)</li>
         <li>reject(cmd, reason) 추가, snapshot에 last_reject (항목 5)</li>
         <li>status_reporter: 상태에 plan_id·last_reject, 즉시 보고 키와 빠진 노드 보충에도 두 칸 (항목 5)</li>
@@ -526,6 +534,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
     <div class="mini" data-roles="ctl">
       <h4>관제 시스템 (원영)</h4>
       <ul class="todo">
+        <li>관제 Pi에 Mosquitto 설치·설정, paho-mqtt 2.1.0 (3장 접속 환경)</li>
         <li>agv/control/cmd 발행, agv/car/status 구독 (QoS 1)</li>
         <li>plan_id: 시작 시 int(time.time()), 계획마다 +1. STOP은 번호 없이 또는 새 번호</li>
         <li>base_node_seq: 계획을 보내기 직전의 최신 node_seq</li>
@@ -550,14 +559,16 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
       </ul>
     </div>
     <div class="mini">
-      <h4>실행 규칙 · route_exec (최강)</h4>
+      <h4>실행 규칙 · route_exec (최강) · <span class="badge b-ok">구현 완료</span></h4>
       <ul class="todo">
         <li>take_pending → 수락·거부 판단 → accept / reject</li>
         <li>base_node_seq와 node_seq 비교</li>
         <li>판단표(R1~R4) 구현, 회전 중 보류 행동 실행</li>
         <li>교차로 도착 시 pop_next 결과 실행</li>
         <li>상태 보고용 state 값(비상정지 우선) 제공</li>
+        <li>PATH+P: 항상 정지, 기준 번호가 다르면 리스트 거부 (동비, PR #29)</li>
         <li>차 없이 돌아가는 규칙 테스트</li>
+        <li>car_control_mqtt_ver1에 연결 (다음 이슈)</li>
       </ul>
     </div>
   </div>
@@ -596,7 +607,7 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 1
       where: "parse_payload 필수 검증, 중복 검사 조건, 관련 테스트" },
     { n: "2", t: "기준 번호", s: "ok", roles: "sys ctl", res: "base_node_seq 추가, 차의 node_seq와 다르면 거부하고 기존 경로 유지",
       orig: "없음",
-      why: ["관제가 계산하는 수백 ms 사이 차가 교차로를 하나 더 지나면 계획이 한 칸 밀림", "장애물이 교차로 근처에 나타나는 우회 시연 장면에서 오히려 자주 생김 (6장 시나리오 2 변형)", "노드 이름 비교는 후진 복귀처럼 같은 노드를 두 번 지날 때 구분 못 함", "항목 4(B)가 있어야 거부해도 멈추지 않음"],
+      why: ["관제가 계산하는 수백 ms 사이 차가 교차로를 하나 더 지나면 계획이 한 칸 밀림", "장애물이 교차로 근처에 나타나는 우회 시연 장면에서 오히려 자주 생김 (6장 시나리오 2 변형)", "노드 이름 비교는 후진 복귀처럼 같은 노드를 두 번 지날 때 구분 못 함", "항목 4(대기 칸)가 있어야 거부해도 기존 경로로 계속 갈 수 있음"],
       where: "parse_payload 검증, route_exec 비교 1줄, 관제가 필드 채움" },
     { n: "3", t: "교차로 개수 세기", s: "ok", roles: "sys ctl", res: "리스트가 비어도 교차로에 멈추면 node_seq +1, passed_node는 null, 이력에 빈 칸",
       orig: "리스트에서 꺼냈을 때만 node_seq +1",

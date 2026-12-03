@@ -10,10 +10,10 @@
     - RouteExecutor   : 판단 로직 (tick / on_junction / report_state)
     - 모듈 공개 함수   : 기본 인스턴스에 위임 (tick, on_junction, report_state)
 연동모듈:
-    - control_mqtt.cmd_receiver (MQTT 프로토콜 명세 v0.4 항목 4 이후 API)
+    - control_mqtt.cmd_receiver (MQTT 규약 v0.6)
         take_pending() -> dict | None   대기칸 계획을 꺼냄
         accept(cmd)                      리스트 교체 (STOP이면 비움)
-        reject(cmd, reason)              거부 기록 (항목 5 결정 전에는 없어도 됨)
+        reject(cmd, reason)              거부 기록 (상태 보고 last_reject)
         pop_next() -> (node, action) | None
         remaining() -> int
         snapshot() -> dict               node_seq 사용
@@ -178,20 +178,29 @@ class RouteExecutor:
         """
         start = cmd.get("start_cmd")
 
-        if cmd.get("cmd_type") == CMD_TYPE_STOP or start == P:
+        if cmd.get("cmd_type") == CMD_TYPE_STOP:
             self.rx.accept(cmd)
-            self.deferred_cmd = None
-
-            if car.state != ST_STOP:
-                car.stop_all("NET_STOP")
-            # 정지는 기준 번호와 상관없이 항상 수락 (안전 우선)
+            self._stop(car)
+            # STOP은 기준 번호와 상관없이 항상 수락 (안전 우선)
             return "OK"
 
         node_seq = self.rx.snapshot().get("node_seq", 0)
+        stale = cmd.get("base_node_seq") != node_seq
+        # 관제가 계산하는 사이 차가 교차로를 더 지남 (항목 2)
 
-        if cmd.get("base_node_seq") != node_seq:
+        if start == P:
+            self._stop(car)
+            # 멈추라는 뜻은 기준 번호와 상관없이 따름 (안전 우선)
+
+            if stale:
+                return self._reject(cmd, REJ_STALE)
+                # 리스트는 어긋난 위치 기준이라 받지 않음 -> 기존 리스트 보관, 관제가 재계산
+
+            self.rx.accept(cmd)
+            return "OK"
+
+        if stale:
             return self._reject(cmd, REJ_STALE)
-            # 관제가 계산하는 사이 차가 교차로를 더 지남 (항목 2)
 
         reason = self._check_start(car, start)
 
@@ -211,14 +220,21 @@ class RouteExecutor:
         리턴값: str: 거부 이유
         """
         log.warning("계획 %s 거부: %s", cmd.get("plan_id"), reason)
-
-        reject = getattr(self.rx, "reject", None)
-
-        if reject is not None:
-            reject(cmd, reason)
-        # 항목 5 결정 전에는 reject()가 없을 수 있음
-
+        self.rx.reject(cmd, reason)
+        # 상태 보고 last_reject로 관제에 바로 알려짐 (항목 5)
         return reason
+
+    def _stop(self, car):
+        """
+        함수이름: _stop
+        기능: 관제 정지 명령으로 차를 세우고 보류 행동을 버린다.
+        인자: car (Car)
+        리턴값: 없음
+        """
+        self.deferred_cmd = None
+
+        if car.state != ST_STOP:
+            car.stop_all("NET_STOP")
 
     def _is_stopped(self, car):
         return car.state in (ST_STOP, ST_J_HOLD) or getattr(car, "estop_active", False)

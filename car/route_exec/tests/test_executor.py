@@ -2,9 +2,9 @@
 모듈이름: test_executor
 역할: route_exec 실행 규칙 검증 (차·브로커 없이 실행)
 주요구성:
-    - FakeReceiver : control_mqtt 항목 4 이후 API를 흉내 (take_pending/accept/reject/pop_next/remaining/snapshot)
+    - FakeReceiver : control_mqtt v0.6 API를 흉내 (take_pending/accept/reject/pop_next/remaining/snapshot)
     - FakeCar      : 차 상태와 동작 함수 호출을 흉내 (원본 함수가 바꾸는 상태 이름 그대로)
-    - test_*       : 명세 v0.4 2장 판단표, 교차로 도착, 상태 판정, 추가 평가 스위치
+    - test_*       : 명세 v0.6 판단표, 교차로 도착, 상태 판정, 추가 평가 스위치
 연동모듈: route_exec.executor
 실행: car 폴더에서 python -m pytest route_exec/tests -q
 """
@@ -27,14 +27,12 @@ class FakeReceiver:
     주요메서드: push, take_pending, accept, reject, pop_next, remaining, snapshot
     """
 
-    def __init__(self, with_reject=True):
+    def __init__(self):
         self.pending = None
         self.queue = []
         self.node_seq = 0
         self.accepted = []
         self.rejected = []
-        if not with_reject:
-            self.reject = None
 
     def push(self, start, pairs=(), base=None, plan_id=1, cmd_type="PATH"):
         self.pending = {"cmd_type": cmd_type, "plan_id": plan_id, "start_cmd": start,
@@ -52,9 +50,10 @@ class FakeReceiver:
         self.rejected.append((cmd["plan_id"], reason))
 
     def pop_next(self):
+        self.node_seq += 1
+        # v0.6 항목 3: 리스트가 비어도 교차로 도착마다 +1
         if not self.queue:
             return None
-        self.node_seq += 1
         return self.queue.pop(0)
 
     def remaining(self):
@@ -107,7 +106,7 @@ ROUTE1 = [("N2", "R"), ("N6", "L"), ("N7", "S"), ("N8", "R"), ("N12", "P")]
 
 
 def make(state="STOP", ir=2, **kw):
-    rx = FakeReceiver(**{k: v for k, v in kw.items() if k == "with_reject"})
+    rx = FakeReceiver()
     ex = RouteExecutor(rx=rx, b_only_when_stopped=kw.get("b_only", False))
     return rx, FakeCar(state, ir), ex
 
@@ -196,11 +195,32 @@ def test_stale_base_node_seq_rejected():
     assert rx.rejected == [(5, "STALE_BASE_NODE_SEQ")]
 
 
-def test_reject_without_reject_function():
-    rx, car, ex = make("DRIVE", with_reject=False)
-    rx.push("L", ROUTE1)
-    assert ex.tick(car) == "TURN_OUTSIDE_JUNCTION"
-    # 항목 5 결정 전 control_mqtt에 reject()가 없어도 동작
+def test_path_p_stale_stops_and_rejects():
+    rx, car, ex = make("DRIVE")
+    rx.queue = [("N7", "S")]
+    rx.node_seq = 2
+    rx.push("P", [("N6", "S")], base=1, plan_id=7)
+    assert ex.tick(car) == "STALE_BASE_NODE_SEQ"
+    assert car.calls == [("stop", "NET_STOP")] and car.state == "STOP"
+    assert rx.rejected == [(7, "STALE_BASE_NODE_SEQ")] and rx.accepted == []
+    assert rx.queue == [("N7", "S")]
+    # 멈추라는 뜻은 따르되 어긋난 리스트는 받지 않음
+
+
+def test_path_p_clears_deferred():
+    rx, car, ex = make("J_TURN")
+    ex.deferred_cmd = "B"
+    rx.push("P", [("N6", "S")])
+    assert ex.tick(car) == "OK"
+    assert ex.deferred_cmd is None and car.state == "STOP"
+
+
+def test_path_p_stale_when_already_stopped():
+    rx, car, ex = make("STOP")
+    rx.node_seq = 1
+    rx.push("P", [("N6", "S")], base=0, plan_id=8)
+    assert ex.tick(car) == "STALE_BASE_NODE_SEQ"
+    assert car.calls == [] and rx.rejected == [(8, "STALE_BASE_NODE_SEQ")]
 
 
 # ---------------- R4 보류 ----------------

@@ -2,32 +2,41 @@
 모듈이름: cmd_receiver
 역할:
     관제 디바이스가 MQTT(agv/control/cmd, QoS 1)로 보낸 경로 명령을 받아
-    JSON을 파싱·검증하고, (노드, 행동) 리스트로 보관한다.
-    교차로(car.py의 HOLD 상태)에 도착했을 때 다른 모듈이 pop_next()를
-    호출하면 리스트 맨 앞 (노드, 행동)을 빼서 "현재 행동"과
-    링버퍼(최근 실행 이력 5개)에 담아 둔다.
-    실제 행동 실행(car.py 조종), 장애물·후진 판단, 관제로 상태 보내기는
+    JSON을 파싱·검증하고, 대기칸(1칸, 최신만)에 둔다. (MQTT 규약 v0.6)
+    리스트는 받는 순간 바꾸지 않는다. route_exec가 take_pending()으로 꺼내
+    판단한 뒤 accept(cmd)를 부르면 그때 (노드, 행동) 리스트를 교체하고,
+    reject(cmd, reason)를 부르면 기존 리스트를 그대로 둔 채 거부 내용을 기록한다.
+    교차로에 도착했을 때 pop_next()를 호출하면 리스트 맨 앞 (노드, 행동)을 빼서
+    "현재 행동"과 링버퍼(최근 실행 이력 5개)에 담아 둔다.
+    수락·거부 판단, 실제 행동 실행(차 조종), 관제로 상태 보내기는
     이 모듈의 역할이 아니다.
 주요구성:
     - [상수구역]          : 브로커 주소, 토픽, QoS, 허용 행동 등
     - CmdFormatError      : 메시지 형식 오류 예외
     - parse_payload()     : bytes/str -> 검증된 명령 dict (상태를 건드리지 않음)
-    - CmdReceiver         : 명령 리스트·현재 행동·이력 보관 + MQTT 수신 (Lock 보호)
-    - 모듈 공개 함수       : pop_next / take_start_cmd / remaining / snapshot /
-                            handle_payload / start / stop (기본 인스턴스에 위임)
-    - main()              : 단독 실행용 (Enter마다 하나씩 빼서 출력)
+    - CmdReceiver         : 대기칸·명령 리스트·현재 행동·이력 보관 + MQTT 수신 (Lock 보호)
+    - 모듈 공개 함수       : take_pending / accept / reject / pop_next / remaining /
+                            snapshot / handle_payload / start / stop (기본 인스턴스에 위임)
+    - main()              : 단독 실행용 (Enter마다 대기 명령 수락 + 하나씩 빼서 출력)
 연동모듈:
     - paho-mqtt (1.x, 2.x 모두 지원) : MQTT 수신
-    - car.py (또는 이를 감싸는 주행 모듈) :
-        take_start_cmd() -> 매 루프마다 호출, 값이 나오면 그 행동을 즉시 실행 (교차로 안 기다림)
-        pop_next()       -> 교차로(HOLD) 도착 시에만 호출
-    - 상태 보고 모듈 : remaining()/snapshot() 값을 읽어 관제로 보고 (보고용 값일 뿐)
+    - route_exec (실행 규칙) :
+        take_pending()      -> 매 루프마다 호출, 명령 dict가 나오면 수락·거부 판단
+        accept(cmd)         -> 수락: 리스트 교체 (start_cmd 실행은 route_exec가 함)
+        reject(cmd, reason) -> 거부: 리스트는 그대로, last_reject 기록
+        pop_next()          -> 교차로(HOLD) 도착 시에만 호출
+    - 상태 보고 모듈 : snapshot() 값을 읽어 관제로 보고 (보고용 값일 뿐)
 
-사용 예 (car/car.py 등 car 폴더의 주행 모듈에서):
+사용 예 (route_exec 등 car 폴더의 모듈에서):
     from control_mqtt import cmd_receiver
     cmd_receiver.start()                  # MQTT 연결 (백그라운드 스레드)
     ...
-    sc = cmd_receiver.take_start_cmd()    # 매 루프: 새 start_cmd가 있으면 즉시 실행 (한 번만 반환)
+    cmd = cmd_receiver.take_pending()     # 매 루프: 대기 명령 꺼내기 (없으면 None)
+    if cmd is not None:
+        if 수락:
+            cmd_receiver.accept(cmd)      # 리스트 교체 후 cmd["start_cmd"] 실행
+        else:
+            cmd_receiver.reject(cmd, "STALE_BASE_NODE_SEQ")
     ...
     item = cmd_receiver.pop_next()        # 교차로(HOLD)에서 호출
     if item is not None:
@@ -65,9 +74,9 @@ STOP_START_CMD = "P"               # STOP 수신 시 start_cmd 값
 HISTORY_SIZE = 5                   # 링버퍼(최근 실행 이력) 크기
 
 # handle_payload() 결과 값
-RESULT_PATH = "PATH"               # 새 경로 반영됨
-RESULT_STOP = "STOP"               # 정지 반영됨
-RESULT_DUPLICATE = "DUPLICATE"     # 같은 plan_id 재전달 -> 무시
+RESULT_PATH = "PATH"               # 새 경로가 대기칸에 들어감 (리스트는 accept 때 바뀜)
+RESULT_STOP = "STOP"               # 정지가 대기칸에 들어감 (리스트는 accept 때 비워짐)
+RESULT_DUPLICATE = "DUPLICATE"     # plan_id가 받은 최대 이하 (재전달·옛 명령) -> 버림
 RESULT_ERROR = "ERROR"             # 형식 오류 -> 반영 안 함
 # ==========================================================
 
@@ -93,7 +102,9 @@ def parse_payload(payload):
         payload (bytes | bytearray | str): 수신한 메시지 본문
     리턴값:
         dict: {"cmd_type": "PATH"|"STOP", "plan_id": int|None,
-               "start_cmd": str, "pairs": [(node, action), ...]}
+               "base_node_seq": int|None, "start_cmd": str,
+               "pairs": [(node, action), ...]}
+        PATH는 plan_id·base_node_seq가 반드시 정수 (STOP은 plan_id 선택, base_node_seq None)
         형식 오류면 CmdFormatError 발생
     """
     if isinstance(payload, (bytes, bytearray)):
@@ -116,15 +127,26 @@ def parse_payload(payload):
     if cmd_type not in VALID_CMD_TYPES:
         raise CmdFormatError("cmd_type 이상: %r" % (cmd_type,))
 
-    # plan_id: 없어도 됨, 있으면 정수 (bool 제외)
+    # plan_id: 있으면 정수 (bool 제외). PATH는 아래에서 필수 검사
     plan_id = msg.get("plan_id")
     if plan_id is not None and (isinstance(plan_id, bool) or not isinstance(plan_id, int)):
         raise CmdFormatError("plan_id가 정수 아님: %r" % (plan_id,))
 
     if cmd_type == CMD_TYPE_STOP:
         # STOP: 리스트는 비우고 start_cmd는 P로 고정 (nodes/commands 내용은 무시)
-        return {"cmd_type": CMD_TYPE_STOP, "plan_id": plan_id,
+        # 정지는 위치와 상관없이 안전하므로 base_node_seq는 보지 않는다
+        return {"cmd_type": CMD_TYPE_STOP, "plan_id": plan_id, "base_node_seq": None,
                 "start_cmd": STOP_START_CMD, "pairs": []}
+
+    # PATH는 plan_id 필수 (항목 1: 받은 최대 번호로 옛 명령을 거른다)
+    if plan_id is None:
+        raise CmdFormatError("PATH에 plan_id 없음")
+
+    # base_node_seq: PATH 필수, 0 이상 정수 (bool 제외). 비교는 route_exec가 함 (항목 2)
+    base_node_seq = msg.get("base_node_seq")
+    if (isinstance(base_node_seq, bool) or not isinstance(base_node_seq, int)
+            or base_node_seq < 0):
+        raise CmdFormatError("base_node_seq 이상: %r" % (base_node_seq,))
 
     start_cmd = msg.get("start_cmd")
     if start_cmd not in VALID_ACTIONS:
@@ -145,7 +167,7 @@ def parse_payload(payload):
         if action not in VALID_ACTIONS:
             raise CmdFormatError("commands[%d] 이상: %r" % (i, action))
 
-    return {"cmd_type": CMD_TYPE_PATH, "plan_id": plan_id,
+    return {"cmd_type": CMD_TYPE_PATH, "plan_id": plan_id, "base_node_seq": base_node_seq,
             "start_cmd": start_cmd, "pairs": list(zip(nodes, commands))}
 
 
@@ -153,23 +175,29 @@ class CmdReceiver:
     """
     클래스이름: CmdReceiver
     기능:
-        명령 수신(MQTT) -> 파싱 -> 리스트 보관, 그리고 교차로에서 하나씩 빼기.
+        명령 수신(MQTT) -> 파싱 -> 대기칸 보관, 수락 시 리스트 교체,
+        그리고 교차로에서 하나씩 빼기.
         MQTT 콜백 스레드와 메인 루프가 같은 값을 쓰므로 모든 상태는 _lock으로 보호한다.
     주요속성:
-        _queue (deque[(node, action)]) : 아직 실행 안 한 (노드, 행동) 리스트
+        _pending (dict | None)         : 대기칸 1칸. 검증은 통과했지만 아직 수락·거부 전인
+                                         가장 최신 명령 (새 명령이 오면 덮어씀)
+        _queue (deque[(node, action)]) : 아직 실행 안 한 (노드, 행동) 리스트 (accept 때만 교체)
         _current (tuple | None)        : 마지막으로 뺀 (노드, 행동) = 현재 행동
-                                         (노드 = 지금 막 도착한 노드, 관제 보고의 passed_node)
-        _node_seq (int)                : pop_next()로 노드에 도착할 때마다 1 증가 (보고용)
-        _history (deque, maxlen=5)     : 최근 실행 이력 링버퍼
-        _plan_id (int | None)          : 마지막으로 반영한 PATH의 plan_id (중복 판단용)
-        _start_cmd (str | None)        : 마지막으로 반영한 start_cmd
-        _start_pending (bool)          : take_start_cmd()로 아직 안 가져갔는지
+                                         (노드 = 지금 막 도착한 노드, 관제 보고의 passed_node.
+                                          리스트가 빈 채로 도착하면 (None, None))
+        _node_seq (int)                : 교차로에 도착(pop_next)할 때마다 1 증가 (리스트가 비어도)
+        _history (deque, maxlen=5)     : 최근 도착 이력 링버퍼 (빈 리스트 도착은 (None, None))
+        _plan_id (int | None)          : 지금 실행 중인 계획 번호 (accept 때만 바뀜, 상태 보고용)
+        _max_plan_id (int)             : 지금까지 받은 가장 큰 plan_id (중복·옛 명령 거르기용)
+        _last_reject (dict | None)     : 마지막 거부 {"plan_id", "reason"} (상태 보고용)
         _lock (threading.Lock)         : 상태 보호용 락
         _client                        : paho MQTT 클라이언트 (start() 후)
     주요메서드:
-        handle_payload(payload) : 메시지 하나를 반영 (MQTT 없이도 호출 가능)
+        handle_payload(payload) : 메시지 하나를 검증해 대기칸에 넣음 (MQTT 없이도 호출 가능)
+        take_pending()          : 대기칸 명령을 꺼내고 칸을 비움
+        accept(cmd)             : 수락 -> 리스트 교체 (STOP이면 비움)
+        reject(cmd, reason)     : 거부 -> 리스트 유지, last_reject 기록
         pop_next()              : 맨 앞 (노드, 행동)을 빼서 현재 행동/이력에 담고 반환
-        take_start_cmd()        : 새로 온 start_cmd를 한 번만 반환
         remaining()             : 남은 개수 (보고용)
         snapshot()              : 현재 상태 dict
         start(host, port) / stop() : MQTT 연결·해제
@@ -183,13 +211,14 @@ class CmdReceiver:
         리턴값: 없음
         """
         self._lock = threading.Lock()
+        self._pending = None
         self._queue = collections.deque()
         self._current = None
         self._node_seq = 0
         self._history = collections.deque(maxlen=HISTORY_SIZE)
         self._plan_id = None
-        self._start_cmd = None
-        self._start_pending = False
+        self._max_plan_id = 0      # 관제 번호는 시각 기반이라 항상 0보다 큼
+        self._last_reject = None
         self._cmd_type = None
         self._last_rx_time = None
         self._last_error = None
@@ -206,12 +235,13 @@ class CmdReceiver:
         """
         함수이름: handle_payload
         기능:
-            메시지 하나를 파싱·검증해서 상태에 반영한다.
-            - PATH: 기존 리스트를 통째로 교체, start_cmd 새로 등록
-                    (직전에 반영한 plan_id와 같으면 무시)
-            - STOP: 리스트 비우고 start_cmd = "P"
-                    (현재 행동은 유지: 차는 마지막 도착 노드에 그대로 있으므로 위치 보고에 필요)
+            메시지 하나를 파싱·검증해서 대기칸(1칸)에 넣는다. 리스트는 바꾸지 않는다.
+            - plan_id가 있고 지금까지 받은 최대 번호 이하면 버림 (PATH·STOP 모두)
+              (QoS 1 재전달, 덮이거나 거부된 옛 명령의 재전송을 걸러냄)
+            - 통과하면 최대 번호를 올리고 대기칸에 넣음 (이미 있으면 덮어씀)
+              최대 번호는 나중에 거부돼도 내리지 않는다
             - 형식 오류: 반영하지 않고 로그만 남김
+            실제 리스트 교체는 route_exec가 accept(cmd)를 부를 때 일어난다.
             MQTT 콜백에서도, 테스트·디버깅용으로 직접 호출해도 된다.
         인자:
             payload (bytes | bytearray | str): JSON 메시지
@@ -227,75 +257,118 @@ class CmdReceiver:
             log.warning("형식 오류, 무시: %s | payload=%r", e, _short(payload))
             return RESULT_ERROR
 
+        plan_id = cmd["plan_id"]
         with self._lock:
             self._rx_count += 1
             self._last_rx_time = time.time()
 
-            if cmd["cmd_type"] == CMD_TYPE_STOP:
-                self._queue.clear()
-                self._plan_id = None       # STOP 후에는 같은 plan_id의 PATH도 새로 받는다
-                self._cmd_type = CMD_TYPE_STOP
-                self._start_cmd = STOP_START_CMD
-                self._start_pending = True
-                result = RESULT_STOP
-            elif cmd["plan_id"] is not None and cmd["plan_id"] == self._plan_id:
+            if plan_id is not None and plan_id <= self._max_plan_id:
                 self._dup_count += 1
                 result = RESULT_DUPLICATE
+                max_plan_id = self._max_plan_id
             else:
-                self._queue = collections.deque(cmd["pairs"])
-                self._plan_id = cmd["plan_id"]
-                self._cmd_type = CMD_TYPE_PATH
-                self._start_cmd = cmd["start_cmd"]
-                self._start_pending = True
-                result = RESULT_PATH
-            remaining = len(self._queue)
+                if plan_id is not None:
+                    self._max_plan_id = plan_id
+                self._pending = cmd
+                result = RESULT_STOP if cmd["cmd_type"] == CMD_TYPE_STOP else RESULT_PATH
 
-        if result == RESULT_STOP:
-            log.info("STOP 수신: 리스트 비움, start_cmd=P")
-        elif result == RESULT_DUPLICATE:
-            log.info("plan_id=%s 중복 수신, 무시", cmd["plan_id"])
+        if result == RESULT_DUPLICATE:
+            log.info("plan_id=%s 가 받은 최대(%s) 이하, 버림", plan_id, max_plan_id)
+        elif result == RESULT_STOP:
+            log.info("STOP 수신 -> 대기칸: plan_id=%s", plan_id)
         else:
-            log.info("PATH 수신: plan_id=%s start_cmd=%s 경로=%s (%d개)",
-                     cmd["plan_id"], cmd["start_cmd"], cmd["pairs"], remaining)
+            log.info("PATH 수신 -> 대기칸: plan_id=%s base_node_seq=%s start_cmd=%s 경로=%s",
+                     plan_id, cmd["base_node_seq"], cmd["start_cmd"], cmd["pairs"])
         return result
 
     # ------------------------------------------------------
-    # 교차로에서 호출하는 함수들
+    # route_exec가 호출하는 함수들
+    # ------------------------------------------------------
+    def take_pending(self):
+        """
+        함수이름: take_pending
+        기능: 대기칸의 명령을 꺼내 주고 칸을 비운다. route_exec가 매 루프 호출한다.
+        인자: 없음
+        리턴값:
+            dict: parse_payload() 결과 그대로 (cmd_type, plan_id, base_node_seq,
+                  start_cmd, pairs) / 대기 명령이 없으면 None
+        """
+        with self._lock:
+            cmd, self._pending = self._pending, None
+        return cmd
+
+    def accept(self, cmd):
+        """
+        함수이름: accept
+        기능:
+            route_exec가 수락한 명령을 반영한다.
+            - PATH: 리스트를 통째로 교체, 실행 중 계획 번호 = plan_id
+            - STOP: 리스트 비움, 실행 중 계획 번호 = None
+                    (현재 행동은 유지: 차는 마지막 도착 노드에 그대로 있으므로 위치 보고에 필요)
+            start_cmd 실행은 route_exec가 한다. node_seq·이력은 그대로 이어진다.
+        인자:
+            cmd (dict): take_pending()으로 꺼낸 명령
+        리턴값: 없음
+        """
+        with self._lock:
+            self._cmd_type = cmd["cmd_type"]
+            if cmd["cmd_type"] == CMD_TYPE_STOP:
+                self._queue.clear()
+                self._plan_id = None
+            else:
+                self._queue = collections.deque(cmd["pairs"])
+                self._plan_id = cmd["plan_id"]
+            remaining = len(self._queue)
+        log.info("수락: %s plan_id=%s start_cmd=%s (남은 %d개)",
+                 cmd["cmd_type"], cmd["plan_id"], cmd["start_cmd"], remaining)
+
+    def reject(self, cmd, reason):
+        """
+        함수이름: reject
+        기능: route_exec가 거부한 명령을 기록한다. 리스트와 실행 중 계획은 그대로 둔다.
+        인자:
+            cmd (dict): take_pending()으로 꺼낸 명령
+            reason (str): 거부 이유 (예: "STALE_BASE_NODE_SEQ", "TURN_OUTSIDE_JUNCTION")
+        리턴값: 없음
+        """
+        with self._lock:
+            self._last_reject = {"plan_id": cmd.get("plan_id"), "reason": reason}
+        log.info("거부: plan_id=%s 이유=%s (기존 리스트 유지)", cmd.get("plan_id"), reason)
+
+    # ------------------------------------------------------
+    # 교차로에서 호출하는 함수
     # ------------------------------------------------------
     def pop_next(self):
         """
         함수이름: pop_next
         기능:
+            교차로(HOLD) 도착 시 주행 모듈이 호출한다. node_seq를 1 올리고,
             리스트 맨 앞 (노드, 행동)을 빼서 "현재 행동"으로 두고 링버퍼에 기록한다.
-            교차로(HOLD) 도착 시 주행 모듈이 호출한다.
+            리스트가 비어 있어도 교차로에 도착한 것이므로 node_seq는 올리고,
+            어느 노드인지 모르므로 현재 행동과 이력에 (None, None)을 넣는다.
+            (빠진 노드 보충이 "이력 마지막 = 지금 node_seq"를 전제로 하기 때문)
         인자: 없음
         리턴값:
-            tuple(str, str): (노드, 행동) / 리스트가 비었으면 None
+            tuple(str, str): (노드, 행동) / 리스트가 비었으면 None (차는 그 자리에서 대기)
         """
         with self._lock:
-            if not self._queue:
-                return None
-            item = self._queue.popleft()
-            self._current = item
             self._node_seq += 1
-            self._history.append(item)
-            left = len(self._queue)
-        log.info("pop: %s -> %s (남은 %d개)", item[0], item[1], left)
+            seq = self._node_seq
+            if not self._queue:
+                self._current = (None, None)
+                self._history.append((None, None))
+                item = None
+                left = 0
+            else:
+                item = self._queue.popleft()
+                self._current = item
+                self._history.append(item)
+                left = len(self._queue)
+        if item is None:
+            log.warning("빈 리스트로 교차로 도착: node_seq=%d, 노드 이름 모름", seq)
+        else:
+            log.info("pop: %s -> %s (node_seq=%d, 남은 %d개)", item[0], item[1], seq, left)
         return item
-
-    def take_start_cmd(self):
-        """
-        함수이름: take_start_cmd
-        기능: 새 명령(PATH/STOP)으로 들어온 start_cmd를 한 번만 반환한다.
-        인자: 없음
-        리턴값:
-            str: "S"/"L"/"R"/"B"/"P" (새로 온 경우) / 이미 가져갔거나 없으면 None
-        """
-        with self._lock:
-            if not self._start_pending:
-                return None
-            self._start_pending = False
-            return self._start_cmd
 
     def remaining(self):
         """
@@ -313,7 +386,8 @@ class CmdReceiver:
         기능: 현재 상태를 복사한 dict를 만든다 (보고·디버깅용).
         인자: 없음
         리턴값:
-            dict: cmd_type, plan_id, start_cmd, start_pending, current,
+            dict: cmd_type, plan_id (실행 중 계획), max_plan_id, last_reject,
+                  pending (대기칸 명령 복사본, 디버깅용), current,
                   current_node (= passed_node, 없으면 None), node_seq, queue,
                   remaining, history, connected, rx_count, dup_count,
                   error_count, last_error, last_rx_time
@@ -322,8 +396,9 @@ class CmdReceiver:
             return {
                 "cmd_type": self._cmd_type,
                 "plan_id": self._plan_id,
-                "start_cmd": self._start_cmd,
-                "start_pending": self._start_pending,
+                "max_plan_id": self._max_plan_id,
+                "last_reject": dict(self._last_reject) if self._last_reject else None,
+                "pending": dict(self._pending) if self._pending else None,
                 "current": self._current,
                 "current_node": self._current[0] if self._current else None,
                 "node_seq": self._node_seq,
@@ -489,24 +564,44 @@ def handle_payload(payload):
     return _receiver.handle_payload(payload)
 
 
+def take_pending():
+    """
+    함수이름: take_pending
+    기능: 대기칸 명령을 꺼내고 칸을 비운다 (CmdReceiver.take_pending 참고).
+    인자: 없음
+    리턴값: dict 또는 None
+    """
+    return _receiver.take_pending()
+
+
+def accept(cmd):
+    """
+    함수이름: accept
+    기능: 수락한 명령을 반영한다 (CmdReceiver.accept 참고).
+    인자: cmd (dict): take_pending()으로 꺼낸 명령
+    리턴값: 없음
+    """
+    _receiver.accept(cmd)
+
+
+def reject(cmd, reason):
+    """
+    함수이름: reject
+    기능: 거부한 명령을 기록한다 (CmdReceiver.reject 참고).
+    인자: cmd (dict), reason (str)
+    리턴값: 없음
+    """
+    _receiver.reject(cmd, reason)
+
+
 def pop_next():
     """
     함수이름: pop_next
-    기능: 맨 앞 (노드, 행동)을 빼서 현재 행동/링버퍼에 담는다 (교차로 HOLD에서 호출).
+    기능: 교차로 도착 처리. 맨 앞 (노드, 행동)을 빼서 현재 행동/링버퍼에 담는다 (교차로 HOLD에서 호출).
     인자: 없음
     리턴값: (노드, 행동) 또는 None
     """
     return _receiver.pop_next()
-
-
-def take_start_cmd():
-    """
-    함수이름: take_start_cmd
-    기능: 새로 온 start_cmd를 한 번만 반환한다.
-    인자: 없음
-    리턴값: str 또는 None
-    """
-    return _receiver.take_start_cmd()
 
 
 def remaining():
@@ -554,8 +649,8 @@ def main(argv=None):
     함수이름: main
     기능:
         단독 실행용. python3 cmd_receiver.py [브로커IP] [포트]
-        MQTT로 명령을 받고, Enter를 누를 때마다 하나씩 빼서 출력한다.
-        s = 상태 출력, q = 종료.
+        MQTT로 명령을 받고, Enter를 누를 때마다 대기 명령이 있으면 판단 없이 수락하고
+        하나씩 빼서 출력한다 (route_exec 흉내). s = 상태 출력, q = 종료.
     인자: argv (list[str] | None): 명령행 인자 (None이면 sys.argv[1:])
     리턴값: int: 종료 코드
     """
@@ -575,9 +670,11 @@ def main(argv=None):
             if line == "s":
                 print(snapshot())
                 continue
-            sc = take_start_cmd()
-            if sc is not None:
-                print("[start_cmd] %s" % sc)
+            cmd = take_pending()
+            if cmd is not None:
+                accept(cmd)
+                print("[수락] %s plan_id=%s start_cmd=%s"
+                      % (cmd["cmd_type"], cmd["plan_id"], cmd["start_cmd"]))
             item = pop_next()
             if item is None:
                 print("[pop] 리스트 비어 있음 (남은 0개)")

@@ -1,0 +1,6 @@
+﻿방식,용량MB,mAP50,mAP50_95,Recall,추론ms,mAP50_변화
+pt,6.5,0.974,0.808,0.948,47.0,0.0
+onnx_int8_dynamic,3.3,0.976,0.808,0.95,48.5,0.002
+onnx_int8_static_minmax,3.5,0.0,0.0,0.0,29.1,-0.974
+onnx_int8_static_nohead,6.1,0.975,0.804,0.948,33.7,0.001
+onnx_int8_static_nodecode,3.5,0.974,0.797,0.948,25.5,0.0

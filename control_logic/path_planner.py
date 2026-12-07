@@ -150,17 +150,21 @@ class PathPlanner:
         forbidden_first_neighbor: Optional[str] = None,
         ignore_active_sector: bool = True,
         extra_blocked_sector: Optional[str] = None,
+        preferred_first_dir: Optional[str] = None,
     ) -> Optional[List[str]]:
         """
         함수이름: bfs_shortest_path
         기능: 차단된 노드 및 섹터를 제외하고 start_node에서 goal_node까지의 최단 노드 경로를
-              너비 우선 탐색(BFS)으로 계산합니다.
+              너비 우선 탐색(BFS)으로 계산합니다. preferred_first_dir가 주어지면 길이가 같은 최단 경로 중
+              시작 노드에서 그 방위로 첫 이동하는 경로를 우선합니다 (시작 노드의 이웃을 그 방위부터 탐색하면
+              BFS 각 단계에서 그 갈래가 먼저 발견되므로, 그 방향 최단 경로가 있으면 반드시 그것이 선택됨).
         인자:
             start_node (str): 탐색 시작 교차로 노드 ID
             goal_node (Optional[str]): 목적지 노드 ID (None이면 config.goal_node 사용)
             forbidden_first_neighbor (Optional[str]): 시작 노드에서 첫 이동 시 배제할 인접 노드 ID
             ignore_active_sector (bool): 기진입 섹터 예외 적용 여부 (후진 탈출 탐색 시에는 False)
             extra_blocked_sector (Optional[str]): 1인칭 긴급 정지 등으로 추가 차단 취급할 섹터 ID
+            preferred_first_dir (Optional[str]): 첫 이동으로 우선할 방위 ("N"|"S"|"E"|"W", 보통 차체 정면 방향)
         리턴값:
             Optional[List[str]]: 탐색 성공 시 [start_node, ..., goal_node] 리스트, 경로가 없으면 None
         """
@@ -175,9 +179,16 @@ class PathPlanner:
         queue: deque[str] = deque([start_node])
         parent: Dict[str, Optional[str]] = {start_node: None}
 
+        coords = self.graph.config.node_coords
         while queue:
             curr = queue.popleft()
-            for nbr in self.graph.adjacency[curr]:
+            neighbors = list(self.graph.adjacency[curr])
+            if curr == start_node and preferred_first_dir is not None:
+                neighbors.sort(
+                    key=lambda n: cardinal_direction(coords, curr, n) != preferred_first_dir
+                )
+                # 정면 방향 이웃을 먼저 탐색 (같은 길이면 정면 출발 경로 선택)
+            for nbr in neighbors:
                 if curr == start_node and nbr == forbidden_first_neighbor:
                     continue
                 if nbr in parent:
@@ -300,7 +311,10 @@ class PathPlanner:
         if pose.at_node:
             if pose.curr_node == goal:
                 return make_stop_plan()
-            node_path = self.bfs_shortest_path(pose.curr_node, goal)
+            node_path = self.bfs_shortest_path(
+                pose.curr_node, goal, preferred_first_dir=pose.heading
+            )
+            # 교차로 위: 같은 길이면 차체가 보고 있는 방향으로 출발하는 경로 우선 (INIT_HEADING 반영)
             if not node_path or len(node_path) < 2:
                 return None
             first_dir = cardinal_direction(coords, node_path[0], node_path[1])

@@ -7,6 +7,7 @@
     - TestDualROIModules (테스트클래스): 하드코딩 및 호모그래피 ROI 생성·비중첩·JSON 직렬화 검증
     - TestRingBufferTiming (테스트클래스): 발행/폴링 주기 차이 보정 및 끊김·복원 검증
     - TestPathPlannerAndUnifiedProtocol (테스트클래스): 전진·1칸 후진·연속 2칸 후진 경로 변환 및 완주 검증
+    - TestHeadingAwareStart (테스트클래스): 같은 길이 경로 중 정면 방향 출발 우선 검증
     - TestFSMAndVisionTrackingScenarios (테스트클래스): FSM 상태 전이, 기진입 섹터 예외, 완전 고립, 크로스체크 검증
     - TestCodingConventionDocstrings (테스트클래스): AST 기반 전 파일 모듈/클래스/함수 주석 규격 자동 검사
 연동모듈:
@@ -479,6 +480,34 @@ class TestPathPlannerAndUnifiedProtocol(unittest.TestCase):
         sim = VirtualPiCarSimulator(curr_node="N2", heading="E", next_node="N3")
         visited = sim.run_plan_to_stop(plan, self.graph)
         self.assertEqual(visited, ["N2", "N1", "N5", "N9", "N10", "N11", "N12"])
+
+
+class TestHeadingAwareStart(unittest.TestCase):
+    """
+    클래스이름: TestHeadingAwareStart
+    기능: 길이가 같은 최단 경로가 여럿일 때 차체 정면 방향(INIT_HEADING)으로 출발하는 경로를 고르는지 검증합니다.
+    주요속성:
+        없음
+    """
+
+    def test_init_heading_south_starts_straight_south(self) -> None:
+        """
+        함수이름: test_init_heading_south_starts_straight_south
+        기능: N1에서 정면이 S이면 회전 없이(start_cmd=S) N5로 출발하고, E이면 N2로 출발하는지 확인합니다.
+        인자:
+            없음
+        리턴값:
+            None: 반환값 없음
+        """
+        for heading, first_node in (("S", "N5"), ("E", "N2")):
+            cfg = ControlConfig(init_heading=heading, web_stream_enabled=False, record_video=False)
+            orch = ControlOrchestrator(config=cfg, use_mock_mqtt=True)
+            orch.start(now=0.0)
+            payload = orch.mqtt.published_payloads[0]  # type: ignore[attr-defined]
+            self.assertEqual(payload["start_cmd"], "S")
+            self.assertEqual(payload["nodes"][0], first_node)
+            self.assertEqual(len(payload["nodes"]), 5)
+            self.assertEqual(orch.graph.get_pose().heading, heading)
 
 
 class TestFSMAndVisionTrackingScenarios(unittest.TestCase):

@@ -256,7 +256,7 @@ class TestCarEmergencyStop(_CarTestBase):
         """
         함수이름: test_approach_freezes_and_resumes_remaining_time
         기능: 교차로 중심 맞추기 전진 중 비상정지하면 모터가 멈추고 STOP으로 보고되며,
-              해제 시 멈춘 시간만큼 타이머가 미뤄지고 전진 출력이 다시 걸리는지 확인합니다.
+              해제 시 멈춘 시간만큼 타이머가 미뤄지고 출발 보정과 함께 전진 출력이 다시 걸리는지 확인합니다.
         인자:
             없음
         리턴값:
@@ -276,10 +276,38 @@ class TestCarEmergencyStop(_CarTestBase):
         self.assertFalse(self.car.update_estop(t0 + 5.1))
         self.assertAlmostEqual(self.car.approach_started, t0 + 5.0, places=6)
         speed = ccm.JUNCTION_APPROACH_SPEED
-        self.assertEqual(self.car.last_motor, (speed, speed, speed, speed))
+        self.assertEqual(self.car.last_request, (speed, speed, speed, speed))
+        self.assertIsNotNone(self.car.boost_until)
+        self.assertEqual(max(self.car.last_motor), max(ccm.START_BOOST_SPEED, speed))
+        # 재출발 시 출발 보정: 요청 출력(last_request)은 그대로, 실제 출력은 보정 배율 적용
 
         self.car.approach_step(t0 + 5.1 + ccm.JUNCTION_APPROACH_TIME - 0.15)
         self.assertEqual(self.car.state, ccm.ST_J_APPROACH)
+
+    def test_start_boost_from_stop_and_steer_gain_time_frozen(self) -> None:
+        """
+        함수이름: test_start_boost_from_stop_and_steer_gain_time_frozen
+        기능: 섹터 정지 상태에서 route_exec가 출발(S)시키면 출발 보정이 걸리고,
+              비상정지 동안 조향 감쇠 기준 시각(steer_gain_time)도 함께 미뤄지는지 확인합니다.
+        인자:
+            없음
+        리턴값:
+            None: 반환값 없음
+        """
+        self.car.ir = 2
+        self.car.stop_all("TEST")
+        self.rx.handle_payload(_path(200, 0, "S", ["N2"], ["P"]))
+        route_exec.tick(self.car)
+        self.assertEqual(self.car.state, ccm.ST_DRIVE)
+        self.assertIsNotNone(self.car.boost_until)
+
+        t0 = time.monotonic()
+        self.car.steer_gain_time = t0
+        self.safety.should_stop_motor = True
+        self.assertTrue(self.car.update_estop(t0))
+        self.safety.should_stop_motor = False
+        self.assertFalse(self.car.update_estop(t0 + 2.0))
+        self.assertAlmostEqual(self.car.steer_gain_time, t0 + 2.0, places=6)
 
     def test_turn_is_not_stopped(self) -> None:
         """

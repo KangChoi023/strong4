@@ -67,7 +67,7 @@ class TestTrapezoidROIZone(unittest.TestCase):
         roi = TrapezoidSafetyROI(cfg)
         self.assertEqual(
             roi.polygon,
-            ((168.0, 362.0), (442.0, 362.0), (504.0, 476.0), (104.0, 476.0)),
+            ((147.0, 400.0), (463.0, 400.0), (504.0, 476.0), (104.0, 476.0)),
         )
 
         # 1) 파이카뷰 좌측 3단 갈색 적치 구역 박스 (x=0..125, y=118..313) -> 감시 영역 밖!
@@ -75,11 +75,13 @@ class TestTrapezoidROIZone(unittest.TestCase):
         # 2) 우측 배경 소화기 (x=492..558, y=188..286) 및 우측 끝 박스 -> 감시 영역 밖!
         self.assertFalse(roi.check_bbox((492.0, 188.0, 558.0, 286.0)))
         self.assertFalse(roi.check_bbox((595.0, 170.0, 640.0, 294.0)))
-        # 2-B) 2/3 축소에 따라 아직 먼 교차로 건너편 객체(y2=350 < 362)는 미리 반응하지 않음!
+        # 2-B) 2/3 축소에 따라 아직 먼 교차로 건너편 객체(y2=350 < 400)는 미리 반응하지 않음!
         self.assertFalse(roi.check_bbox((265.0, 140.0, 345.0, 350.0)))
+        # 2-C) [2026-12-07 재축소] 이전 감시 구간(y=362~400)에만 걸치는 객체도 이제 반응하지 않음
+        self.assertFalse(roi.check_bbox((265.0, 140.0, 345.0, 390.0)))
 
-        # 3) 근거리 감시 구간(y>=362)에 진입한 사람(상반신은 위로 뻗고 하반신이 사다리꼴 진입) -> 침입 True!
-        self.assertTrue(roi.check_bbox((265.0, 140.0, 345.0, 380.0)))
+        # 3) 근거리 감시 구간(y>=400)에 진입한 사람(상반신은 위로 뻗고 하반신이 사다리꼴 진입) -> 침입 True!
+        self.assertTrue(roi.check_bbox((265.0, 140.0, 345.0, 410.0)))
         # 4) 검은 라인 바깥이지만 파이카 좌측 바퀴 폭 여유 구간에 놓인 박스 -> 침입 True!
         self.assertTrue(roi.check_bbox((145.0, 380.0, 210.0, 450.0)))
         # 5) 꼭짓점은 모두 사다리꼴 바깥에 있으나 사다리꼴을 좌우로 관통하는 긴 장애물 -> 선분 교차로 침입 True!

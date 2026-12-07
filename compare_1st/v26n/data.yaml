@@ -1,0 +1,7 @@
+nc: 4
+names:
+  0: human
+  1: box
+  2: forklift
+  3: rack
+imgsz: 320

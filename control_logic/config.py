@@ -71,10 +71,10 @@ MQTT_FALLBACK_ON_VISION_LOSS: bool = True
 # 호모그래피 모드 전용 설정 파일 경로 및 세트장 실측 외곽 4모서리 픽셀 좌표 (N1, N4, N12, N9)
 HOMOGRAPHY_CONFIG_PATH: Path = Path(__file__).resolve().parent / "roi_homography_config.json"
 DEFAULT_OUTER_CORNERS: Dict[str, Tuple[float, float]] = {
-    "N1": (78.0, 76.0),
-    "N4": (948.0, 83.0),
-    "N12": (952.0, 690.0),
-    "N9": (72.0, 686.0),
+    "N1": (98.0, 104.0),
+    "N4": (928.0, 108.0),
+    "N12": (927.0, 705.0),
+    "N9": (84.0, 701.0),
 }
 NODE_ROI_HALF_SIZE_RATIO: float = 0.08
 SECTOR_ROI_HALF_WIDTH_RATIO: float = 0.18
@@ -93,7 +93,7 @@ SECTOR_ROI_HALF_WIDTH_RATIO: float = 0.18
 # - CAMERA_FLIP_CODE (Optional[int]): 카메라 반전 옵션 (None: 원본 그대로 사용 | -1: 180도 | 0: 상하 | 1: 좌우)
 # ============================================================================
 ONNX_MODEL_PATH: Path = (
-    Path(__file__).resolve().parent / "onnx_int8_dynamic.onnx"
+    Path(__file__).resolve().parent / "onnx_int8_static_nodecode.onnx"
 )
 ONNX_INPUT_SIZE: Tuple[int, int] = (320, 320)
 ONNX_CONF_THRESHOLD: float = 0.40
@@ -106,8 +106,9 @@ ONNX_CLASS_NAMES: Dict[int, str] = {
     2: "pallet",
     3: "forklift",
     4: "obstacle",
+    5: "agv"
 }
-OBSTACLE_CLASS_NAMES: Tuple[str, ...] = ("human", "box", "forklift")
+OBSTACLE_CLASS_NAMES: Tuple[str, ...] = ("agv", "box", "forklift")
 AGV_CLASS_NAMES: Tuple[str, ...] = ()
 
 CAMERA_BACKEND: str = "AUTO"
@@ -117,12 +118,25 @@ CAMERA_FLIP_CODE: Optional[int] = None
 # ============================================================================
 # [상수구역 4] 링버퍼 및 파이카 통신 상태 감시 파라미터
 # - RING_BUFFER_SIZE (int): 정지 포화(STOP_SATURATED) 및 통신 두절(DISCONNECTED) 판정용 슬롯 수 (권장: 3~5)
+#     v0.7 통합 시 5로 변경 (0.2초 x 5칸 = 파이카 정지 후 약 1.0초 STOP 연속 시 포화)
 # - STATUS_POLL_INTERVAL (float): 관제 루프에서 링버퍼를 1칸 갱신하는 주기(초)
 # - COMM_TIMEOUT (float): 마지막 상태 수신 후 이 시간(초) 초과 시에만 NONE을 기록하여 발행 주기 차이를 보정
+#     MQTT 규약 v0.7 C1: 1.5초 (파이카 보고 주기 0.5초의 3배). 이후 NONE 5칸이 차는 시점(약 2.5초)에 DISCONNECTED
 # ============================================================================
-RING_BUFFER_SIZE: int = 4
+RING_BUFFER_SIZE: int = 5
 STATUS_POLL_INTERVAL: float = 0.2
-COMM_TIMEOUT: float = 1.0
+COMM_TIMEOUT: float = 1.5
+
+# ============================================================================
+# [상수구역 4-1] MQTT 규약 v0.7 계획 확인(plan_id / base_node_seq / last_reject)
+# - PLAN_CONFIRM_ENABLED (bool): 파이카 상태에 plan_id가 실려 오면 보낸 계획의 적용·거부·유실을 확인
+#     (plan_id 필드가 없는 구버전 상태 메시지만 들어오면 자동으로 확인을 생략)
+# - PLAN_ACK_TIMEOUT (float): 계획 송신 후 이 시간(초) 안에 상태의 plan_id가 바뀌지 않으면 유실로 보고 재계산 (C4: 2.5초)
+# - PLAN_MAX_FAILURES (int): 거부·유실이 연속 이 횟수에 도달하면 STOP을 보내고 정지 확인(링버퍼 포화)까지 대기 (C4: 3회)
+# ============================================================================
+PLAN_CONFIRM_ENABLED: bool = True
+PLAN_ACK_TIMEOUT: float = 2.5
+PLAN_MAX_FAILURES: int = 3
 
 # ============================================================================
 # [상수구역 5] MQTT 브로커 접속 및 토픽 규격
@@ -140,13 +154,22 @@ TOPIC_CONTROL_CMD: str = "agv/control/cmd"
 TOPIC_CAR_STATUS: str = "agv/car/status"
 
 # ============================================================================
-# [상수구역 6] 디버그 모니터 표시, 주행 오버레이 녹화 및 로그 디렉터리
-# - DISPLAY_ENABLED (bool): 실시간 OpenCV 윈도우 표시 여부 (라즈베리파이 헤드리스 운용 시 False)
+# [상수구역 6] 웹 브라우저 라이브 스트리밍(8000포트), 디버그 모니터, 주행 녹화 및 로그 디렉터리
+# - WEB_STREAM_ENABLED (bool): 관제 탑뷰 MJPEG 웹 서버 구동 여부 (기본 True -> http://<관제보드_IP>:8000 접속)
+# - WEB_STREAM_HOST / WEB_STREAM_PORT: 웹 서버 바인딩 호스트("0.0.0.0") 및 포트(live_cam.py 호환 8000)
+# - WEB_JPEG_QUALITY / WEB_MAX_FPS: JPEG 압축 품질(65) 및 최대 웹 송출 FPS(5.0 -> 관제 추론·판단 성능 최우선 보장)
+# - DISPLAY_ENABLED (bool): 실시간 로컬 OpenCV 윈도우 표시 여부 (라즈베리파이 헤드리스 운용 시 False)
 # - RECORD_VIDEO (bool): 주행 과정 오버레이 영상(mp4) 자동 녹화 저장 여부
 # - SHOW_IDLE_ROI_WIREFRAME (bool): 개방(정상) 상태의 기본 노드/섹터 윤곽선 및 라벨 표시 여부 (기본 False: 숨김)
 # - VIDEO_FPS / VIDEO_CODEC: 녹화 파일 프레임레이트 및 FourCC 코덱 문자열
 # - LOG_DIR (Path): QA 로그(.log) 및 주행 녹화 영상(.mp4)이 저장될 폴더 경로
 # ============================================================================
+WEB_STREAM_ENABLED: bool = True
+WEB_STREAM_HOST: str = "0.0.0.0"
+WEB_STREAM_PORT: int = 8000
+WEB_JPEG_QUALITY: int = 65
+WEB_MAX_FPS: float = 5.0
+
 DISPLAY_ENABLED: bool = False
 RECORD_VIDEO: bool = True
 SHOW_IDLE_ROI_WIREFRAME: bool = False
@@ -188,8 +211,13 @@ class ControlConfig:
         camera_flip_code (Optional[int]): 카메라 프레임 반전 코드 (None이면 무변환)
         ring_buffer_size (int): 고정 링버퍼 크기
         status_poll_interval / comm_timeout (float): 링버퍼 갱신 주기(초) 및 통신 타임아웃(초)
+        plan_confirm_enabled (bool): v0.7 계획 적용·거부·유실 확인 사용 여부
+        plan_ack_timeout (float): 계획 미반영(유실) 판정 시간(초)
+        plan_max_failures (int): 연속 실패 시 STOP 전송 기준 횟수
         mqtt_broker_host / mqtt_broker_port / mqtt_keepalive / mqtt_qos: MQTT 연결 설정
         topic_control_cmd / topic_car_status (str): 명령 송신 및 상태 수신 토픽명
+        web_stream_enabled (bool): HTTP MJPEG 웹 라이브 스트리밍 활성화 여부
+        web_stream_host / web_stream_port / web_jpeg_quality / web_max_fps: 웹 서버 주소, 포트(8000), 화질 및 최대 송출 FPS
         display_enabled / record_video (bool): 실시간 창 출력 여부 및 영상 파일 녹화 여부
         video_fps / video_codec / log_dir: 녹화 FPS, 코덱 및 로그 저장 디렉터리
     주요메서드:
@@ -242,6 +270,9 @@ class ControlConfig:
     ring_buffer_size: int = RING_BUFFER_SIZE
     status_poll_interval: float = STATUS_POLL_INTERVAL
     comm_timeout: float = COMM_TIMEOUT
+    plan_confirm_enabled: bool = PLAN_CONFIRM_ENABLED
+    plan_ack_timeout: float = PLAN_ACK_TIMEOUT
+    plan_max_failures: int = PLAN_MAX_FAILURES
 
     mqtt_broker_host: str = MQTT_BROKER_HOST
     mqtt_broker_port: int = MQTT_BROKER_PORT
@@ -249,6 +280,12 @@ class ControlConfig:
     mqtt_qos: int = MQTT_QOS
     topic_control_cmd: str = TOPIC_CONTROL_CMD
     topic_car_status: str = TOPIC_CAR_STATUS
+
+    web_stream_enabled: bool = WEB_STREAM_ENABLED
+    web_stream_host: str = WEB_STREAM_HOST
+    web_stream_port: int = WEB_STREAM_PORT
+    web_jpeg_quality: int = WEB_JPEG_QUALITY
+    web_max_fps: float = WEB_MAX_FPS
 
     display_enabled: bool = DISPLAY_ENABLED
     record_video: bool = RECORD_VIDEO
@@ -280,9 +317,17 @@ class ControlConfig:
             raise ValueError("OBSTACLE_ON/OFF_FRAMES는 1 이상이어야 합니다.")
         if self.status_poll_interval <= 0 or self.comm_timeout <= 0:
             raise ValueError("주기 및 타임아웃 값은 0보다 커야 합니다.")
+        if self.plan_ack_timeout <= 0 or self.plan_max_failures < 1:
+            raise ValueError("PLAN_ACK_TIMEOUT은 0보다 크고 PLAN_MAX_FAILURES는 1 이상이어야 합니다.")
         if self.camera_backend not in ("AUTO", "PICAMERA2", "OPENCV"):
             raise ValueError(f"유효하지 않은 CAMERA_BACKEND: {self.camera_backend}")
         if not (0.0 < self.onnx_conf_threshold <= 1.0):
             raise ValueError("ONNX_CONF_THRESHOLD는 (0, 1] 범위여야 합니다.")
         if not (0.0 < self.onnx_iou_threshold <= 1.0):
             raise ValueError("ONNX_IOU_THRESHOLD는 (0, 1] 범위여야 합니다.")
+        if not (0 <= self.web_stream_port <= 65535):
+            raise ValueError("WEB_STREAM_PORT는 0~65535 범위여야 합니다.")
+        if not (1 <= self.web_jpeg_quality <= 100):
+            raise ValueError("WEB_JPEG_QUALITY는 1~100 범위여야 합니다.")
+        if self.web_max_fps <= 0.0:
+            raise ValueError("WEB_MAX_FPS는 0보다 커야 합니다.")

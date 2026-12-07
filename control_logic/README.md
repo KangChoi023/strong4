@@ -27,15 +27,21 @@ control_logic/
 ├── ring_buffer.py                 # 고정 크기 링버퍼 (COMM_TIMEOUT 기반 정지 포화 / 끊김 / 복원 감시)
 ├── path_planner.py                # BFS 최단 경로 탐색 및 (start_cmd + 교차로별 commands) 1:1 변환
 ├── state_machine.py               # IDLE / NORMAL / DETOUR_WAIT / BLOCKED_WAIT / REVERSING / ARRIVED 제어
-├── mqtt_client.py                 # 스레드 안전 paho-mqtt(QoS 1) 클라이언트 및 오프라인 Mock 클라이언트
-├── visualizer.py                  # OpenCV 오버레이 합성 및 헤드리스 주행 영상 자동 녹화(logs/*.mp4)
+├── mqtt_client.py                 # 스레드 안전 paho-mqtt 2.1.0(QoS 1) 클라이언트 및 오프라인 Mock 클라이언트
+├── plan_tracker.py                # MQTT 규약 v0.7 plan_id 발급 및 계획 적용·거부·유실 확인, 연속 실패 계수
+├── visualizer.py                  # OpenCV 오버레이 합성, 8000포트 웹 송출 및 주행 영상 자동 녹화(logs/*.mp4)
+├── web_streamer.py                # live_cam.py 호환 8000번 포트 관제 탑뷰 MJPEG 라이브 웹 서버
 ├── qa_logger.py                   # 콘솔 및 타임스탬프 파일 로그 설정(logs/*.log)
 ├── orchestrator.py                # 하위 컴포넌트 조립 및 콜백 연결(ControlOrchestrator)
 ├── demo_simulator.py              # 개발/QA용 가상 시나리오 단독 시뮬레이터
-├── main.py                        # 5단계 관제 아키텍처 파이프라인 흐름을 구동하는 최상위 진입점
+├── live_cam.py                    # [상시 감시 프로세스] 카메라 + ONNX + 웹 8000 + 주행 녹화, 탐지 결과를 main에 송신
+├── vision_link.py                 # 두 프로세스 연결 (로컬 소켓 /tmp/agv_control_vision.sock)
+├── main.py                        # [관제 로직 프로세스] 5단계 파이프라인 (탐지 결과는 live_cam.py에서 수신)
 ├── logs/                          # 실행 시 QA 로그(.log) 및 주행 녹화 영상(.mp4) 저장 폴더
 └── tests/
-    └── test_control_logic.py      # 가상 파이카 주행 검증, 시나리오 테스트 및 주석 컨벤션 AST 자동 검사
+    ├── test_control_logic.py      # 가상 파이카 주행 검증, 시나리오 테스트 및 주석 컨벤션 AST 자동 검사
+    ├── test_v07_protocol.py       # MQTT 규약 v0.7 plan_id·base_node_seq·거부/유실 재계산·연속 실패 STOP 검증
+    └── test_vision_link.py        # 프로세스 분리 연동: 탐지 결과·오버레이 왕복, 재접속, 메인 접속 중에만 녹화
 ```
 
 ---
@@ -46,54 +52,66 @@ control_logic/
 `onnx_int8_dynamic.onnx` (`1×3×320×320` 입력, `{0: 'human', 1: 'box', 2: 'pallet', 3: 'forklift', 4: 'obstacle'}`) 가중치와 `Picamera2`(미설치 시 `cv2.VideoCapture` 자동 폴백)를 결합한 [`onnx_vision_source.py`](./onnx_vision_source.py)가 [`main.py`](./main.py)에 기본 연결되어 있습니다.
 
 ```bash
-# 1) 시스템 패키지 및 브로커 설치 (최초 1회)
+# 1) 시스템 패키지 및 Mosquitto 2.x 브로커 설치 (최초 1회)
 sudo apt update
 sudo apt install -y python3-venv python3-pip python3-numpy python3-opencv python3-picamera2 mosquitto mosquitto-clients
 
-# 2) 업로드한 control_logic 폴더로 이동 후 가상환경 생성 및 패키지 설치
+# 2) [필수] Mosquitto 2.x 외부(파이카) 무선 접속 허용 설정
+echo -e "listener 1883 0.0.0.0\nallow_anonymous true" | sudo tee /etc/mosquitto/conf.d/agv.conf
+sudo systemctl restart mosquitto
+
+# 3) 업로드한 control_logic 폴더로 이동 후 가상환경 생성 및 paho-mqtt 2.1.0 설치
 cd ~/control_logic
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install --only-binary=:all: onnxruntime paho-mqtt
+pip install --only-binary=:all: onnxruntime "paho-mqtt==2.1.0"
 
-# 3) 파이카메라 + ONNX 추론 + MQTT 관제 메인 루프 즉시 실행
+# 4) 파이카메라 + ONNX 추론 + 8000포트 웹 스트리밍 + MQTT 관제 메인 루프 즉시 실행
 python main.py
+# -> 브라우저에서 http://<관제보드_IP>:8000 접속 시 실시간 탑뷰 오버레이 시청 가능!
 ```
 
 - **대상 장애물 클래스 필터링**: `config.py`의 `OBSTACLE_CLASS_NAMES = ("human", "box", "forklift")`에 해당하는 탐지 객체가 경로(노드/섹터 ROI) 상에 위치하면 장애물로 판정하며, `agv_bboxes`는 빈 리스트(`[]`)로 전달되어 MQTT `passed_node` 기반 위치 추론이 자동 동작합니다.
 - **커스텀 비전 소스 주입**: 필요 시 `vision_interface.py`의 `VisionSource` 프로토콜을 구현해 `run_control_pipeline(config, vision_source=...)`에 직접 주입할 수도 있습니다.
 
-### B. 파이카(AGV) 주행·통신 담당자 (MQTT 프로토콜)
-- **수신 토픽 (`agv/control/cmd`, QoS 1)**:
-  ```json
-  {
-    "cmd_type": "PATH",
-    "start_cmd": "B",
-    "nodes": ["N2", "N3", "N7", "N8", "N12"],
-    "commands": ["L", "R", "L", "R", "P"],
-    "timestamp": 1732920005.456
-  }
-  ```
-  - **단일 실행 규칙 (예외 분기 불필요)**:
-    1. 메시지 수신 즉시 `execute(payload["start_cmd"])`를 1회 수행합니다. (`"P"`이면 즉시 GPIO 정지)
-    2. 이후 전진 중이든 후진 중이든 **센서가 교차로를 감지할 때마다** 순서대로 `nodes[i]` 도착으로 간주하고 `execute(commands[i])`를 동일하게 호출합니다.
-       - `"S"`: 회전 없이 전진 구동
-       - `"L"`: 교차로 정지 → 좌회전 90° → 전진 구동
-       - `"R"`: 교차로 정지 → 우회전 90° → 전진 구동
-       - `"B"`: 교차로에서 회전 없이 직선 후진 구동 (차체 정면 방향 유지)
-       - `"P"`: 정지
+### A-1. 실행 (두 프로세스, 2026-12-04 분리)
+```bash
+cd ~/control_logic && source .venv/bin/activate
+python live_cam.py      # 1) 상시 비전 감시 (먼저, 계속 켜 둠) -> http://<관제보드_IP>:8000
+python main.py          # 2) 관제 로직 (다른 터미널, 필요할 때 껐다 켜기)
+```
+- 카메라는 `live_cam.py`만 엽니다. `main.py`를 멈추거나 재시작해도 웹 화면은 끊기지 않습니다.
+  메인이 꺼져 있으면 화면에는 장애물 박스와 차단 구역(빨강)만, 켜져 있으면 최적 경로(초록)와 FSM 상태까지 표시됩니다.
+- 주행 녹화(mp4)는 `main.py`가 접속해 있는 동안만 기록되어 실행마다 파일이 나뉩니다.
+- `main.py`는 한 번에 하나만 접속됩니다 (두 번째 실행은 거절 로그가 남고 탐지 결과를 받지 못함).
+- `live_cam.py`가 꺼져 있으면 `main.py`는 탐지 결과가 올 때까지 판단을 멈추고 기다립니다.
 
-- **송신 토픽 (`agv/car/status`, QoS 1, 주기 `0.2~0.5초`)**:
+### B. 파이카(AGV) 주행·통신 담당자 (MQTT 규약 v0.7)
+파이카 측 구현은 `pi_car/` 폴더(`car_control_mqtt.py`, `control_mqtt/`, `route_exec/`)에 통합되어 있으며,
+전체 규약은 최상위 `mqtt_protocol_v0.7.html`을 따릅니다. 관제가 주고받는 메시지는 다음과 같습니다.
+
+- **송신 토픽 (`agv/control/cmd`, QoS 1)**:
   ```json
-  {
-    "state": "MOVING",
-    "passed_node": "N2",
-    "node_seq": 1,
-    "timestamp": 1732920000.456
-  }
+  {"cmd_type": "PATH", "plan_id": 1764700001, "base_node_seq": 0, "start_cmd": "S",
+   "nodes": ["N2", "N6", "N7", "N8", "N12"], "commands": ["R", "L", "S", "R", "P"], "timestamp": 1764700000.123}
+  {"cmd_type": "STOP", "start_cmd": "P", "nodes": [], "commands": [], "timestamp": 1764700002.0}
   ```
-  - `agv_bboxes`가 제공되면 비전 위치와 크로스체크하고, **파이카 미학습 모델(`agv_bboxes=[]`) 사용 시에는 `passed_node`와 하달 경로를 결합해 현재 노드 및 기진입 섹터를 즉시 자동 추론**합니다 (`node_seq`는 교차로 감지 시마다 `+1` 증가 권장 — 상세 주의사항은 [`POTENTIAL_ISSUES_AND_NOTES.md`](./POTENTIAL_ISSUES_AND_NOTES.md) 참고).
+  - `plan_id`: 관제 시작 시 `int(time.time())`에서 시작해 PATH마다 `+1` (재전송도 새 번호). STOP에는 넣지 않습니다.
+    (라즈베리파이는 배터리 시계가 없으므로 관제 보드 시간이 동기화된 뒤 실행해야 합니다.)
+  - `base_node_seq`: 계획을 보내기 직전에 받은 최신 상태의 `node_seq`.
+- **수신 토픽 (`agv/car/status`, QoS 1, 0.5초 주기 + 변화 즉시)**:
+  ```json
+  {"state": "MOVING", "passed_node": "N2", "node_seq": 1, "plan_id": 1764700001,
+   "last_reject": null, "timestamp": 1764700003.456}
+  ```
+- **계획 확인 (`plan_tracker.py`, C4)**: 상태의 `plan_id`가 보낸 번호면 적용, `last_reject.plan_id`가 보낸 번호면 거부.
+  - `STALE_BASE_NODE_SEQ` / `TURN_OUTSIDE_JUNCTION` → 위치 추적을 송신 직전으로 되돌리고 그 뒤 받은 상태를 다시 적용한 다음 최신 위치 기준 재계산
+  - `BUSY_JUNCTION_ENTRY` → 교차로를 지난 상태(`node_seq` 증가)를 받은 뒤 재계산
+  - `PLAN_ACK_TIMEOUT`(2.5초) 동안 확인 없음 → 유실. 그사이 교차로를 지나지 않았으면 같은 계획을 새 번호로 재전송
+  - 연속 `PLAN_MAX_FAILURES`(3회) 실패 → STOP 전송 후 링버퍼 STOP 포화(정지 확인)까지 새 계획 보류
+  - 상태에 `plan_id` 필드가 없는 구버전 파이카에서는 계획 확인을 자동 생략합니다.
+- 링버퍼: `RING_BUFFER_SIZE = 5`, `STATUS_POLL_INTERVAL = 0.2초` (약 1.0초 STOP 연속 시 포화), `COMM_TIMEOUT = 1.5초`.
 
 ### C. QA 및 현장 튜닝 담당자
 1. **파라미터 조정**: [`config.py`](./config.py) 상단 `[상수구역 1~6]`에서 `RING_BUFFER_SIZE`(기본 `4`), `COMM_TIMEOUT`(기본 `1.0`), `OBSTACLE_ON_FRAMES`(기본 `5`), `DETOUR_THRESHOLD`(기본 `2`), `ROI_MODE` 등을 수정합니다.

@@ -16,7 +16,9 @@
 from __future__ import annotations
 
 import ast
+import http.client
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -268,12 +270,12 @@ class TestDualROIModules(unittest.TestCase):
             None: 반환값 없음
         """
         storage_boxes = [
-            (206.0, 193.0, 277.0, 267.0),  # 상단 좌측 적치 구역
-            (484.0, 199.0, 552.0, 279.0),  # 상단 중앙 적치 구역
-            (766.0, 204.0, 835.0, 278.0),  # 상단 우측 적치 구역
-            (195.0, 497.0, 263.0, 565.0),  # 하단 좌측 적치 구역
-            (481.0, 496.0, 545.0, 564.0),  # 하단 중앙 적치 구역
-            (775.0, 503.0, 844.0, 573.0),  # 하단 우측 적치 구역
+            (182.0, 194.0, 274.0, 286.0),  # 상단 좌측 적치 구역 (실측 ONNX 박스)
+            (481.0, 206.0, 558.0, 294.0),  # 상단 중앙 적치 구역
+            (766.0, 204.0, 852.0, 292.0),  # 상단 우측 적치 구역
+            (174.0, 496.0, 265.0, 588.0),  # 하단 좌측 적치 구역
+            (471.0, 505.0, 549.0, 586.0),  # 하단 중앙 적치 구역
+            (758.0, 508.0, 845.0, 598.0),  # 하단 우측 적치 구역
         ]
         for mode_name, rmap in (
             ("HARDCODED", HardcodedROIProvider().build_roi_map()),
@@ -305,9 +307,11 @@ class TestDualROIModules(unittest.TestCase):
 
         for nid, roi in graph.roi_map.node_rois.items():
             self.assertEqual(len(roi.polygon), 8, f"{nid} 노드가 정팔각형(8점)이 아닙니다.")
+        for sid, sroi in graph.roi_map.sector_rois.items():
+            self.assertEqual(len(sroi.polygon), 12, f"{sid} 섹터가 대칭 12각 다각형이 아닙니다.")
 
-        # N6 중심(376, 385)에서 북동쪽으로 약간 치우친 70x70 장애물 박스 -> CORNERS_OR_CENTER로 다중 영역 차단 확인
-        skewed_obs = [(365.0, 335.0, 435.0, 405.0)]
+        # N6 중심(366, 393)에서 북동쪽으로 치우친 60x60 장애물 박스 -> CORNERS_OR_CENTER로 N6 + S_N2_N6 + S_N6_N7 동시 차단 확인
+        skewed_obs = [(360.0, 340.0, 420.0, 400.0)]
         hit_nodes = graph.roi_map.find_matching_nodes(skewed_obs, hit_mode="CORNERS_OR_CENTER")
         hit_secs = graph.roi_map.find_matching_sectors(skewed_obs, hit_mode="CORNERS_OR_CENTER")
         self.assertIn("N6", hit_nodes)
@@ -628,6 +632,7 @@ class TestFSMAndVisionTrackingScenarios(unittest.TestCase):
         cfg = ControlConfig(
             agv_loc_on_frames=1,
             agv_vision_loss_frames=3,
+            web_stream_enabled=False,
             record_video=False,
             display_enabled=False,
         )
@@ -680,6 +685,7 @@ class TestFSMAndVisionTrackingScenarios(unittest.TestCase):
             obstacle_on_frames=2,
             obstacle_off_frames=2,
             ring_buffer_size=3,
+            web_stream_enabled=False,
             record_video=False,
             display_enabled=False,
         )
@@ -772,6 +778,7 @@ class TestFSMAndVisionTrackingScenarios(unittest.TestCase):
                     obstacle_off_frames=3,
                     agv_loc_on_frames=1,
                     ring_buffer_size=4,
+                    web_stream_enabled=False,
                     display_enabled=False,
                     record_video=False,
                     log_dir=Path(tmpdir),
@@ -815,7 +822,9 @@ class TestFSMAndVisionTrackingScenarios(unittest.TestCase):
         리턴값:
             None: 반환값 없음
         """
-        cfg = ControlConfig(display_enabled=False, record_video=False)
+        cfg = ControlConfig(
+            web_stream_enabled=False, display_enabled=False, record_video=False
+        )
         self.assertFalse(cfg.show_idle_roi_wireframe)
 
         graph = MapGraph(cfg)
@@ -861,6 +870,84 @@ class TestFSMAndVisionTrackingScenarios(unittest.TestCase):
         self.assertEqual(empty_nodes, set())
         vis.close()
 
+    def test_control_web_streamer_mjpeg_and_status_endpoints(self) -> None:
+        """
+        함수이름: test_control_web_streamer_mjpeg_and_status_endpoints
+        기능: 관제 ControlVisualizer 내장 MJPEG 웹 스트리머가 임시 로컬 포트에서
+              /, /index.html, /status, /stream.mjpg 요청에 대해 정상 응답 및 JPEG 프레임을 송출하는지 검증합니다.
+        인자:
+            없음
+        리턴값:
+            None: 반환값 없음
+        """
+        cfg = ControlConfig(
+            web_stream_enabled=True,
+            web_stream_host="127.0.0.1",
+            web_stream_port=0,
+            display_enabled=False,
+            record_video=False,
+        )
+        graph = MapGraph(cfg)
+        planner = PathPlanner(graph)
+        rb = StatusRingBuffer(size=4, comm_timeout=1.0)
+        fsm = ControlStateMachine(cfg, graph, planner, rb)
+        vis = ControlVisualizer(cfg, graph)
+
+        try:
+            self.assertTrue(vis.web_streamer.is_running)
+            port = vis.web_streamer.bound_port
+            self.assertGreater(port, 0)
+
+            step_out = fsm.start(now=0.0)
+            vis.render_and_record(
+                frame=None,
+                fsm_state=step_out.curr_state,
+                pose=step_out.pose,
+                ring_snapshot=step_out.ring_snapshot,
+                active_plan=fsm.last_dispatched_plan,
+                planned_remaining_nodes=fsm.active_plan_nodes,
+            )
+            if vis.web_streamer.buffer.frame_jpeg is None:
+                vis.web_streamer.push_jpeg_bytes(b"\xff\xd8\xff\xd9")
+
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+            conn.request("GET", "/")
+            r_root = conn.getresponse()
+            self.assertEqual(r_root.status, 301)
+            self.assertEqual(r_root.getheader("Location"), "/index.html")
+            r_root.read()
+
+            conn.request("GET", "/index.html")
+            r_idx = conn.getresponse()
+            self.assertEqual(r_idx.status, 200)
+            self.assertIn("stream.mjpg", r_idx.read().decode("utf-8"))
+
+            conn.request("GET", "/status")
+            r_st = conn.getresponse()
+            self.assertEqual(r_st.status, 200)
+            st_json = json.loads(r_st.read().decode("utf-8"))
+            self.assertEqual(st_json["fsm_state"], "NORMAL")
+            self.assertEqual(st_json["curr_node"], "N1")
+            conn.close()
+
+            sconn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+            sconn.request("GET", "/stream.mjpg")
+            r_mjpg = sconn.getresponse()
+            self.assertEqual(r_mjpg.status, 200)
+            self.assertEqual(r_mjpg.fp.readline(), b"--FRAME\r\n")
+            part_ctype = r_mjpg.fp.readline().decode("ascii")
+            part_clen = r_mjpg.fp.readline().decode("ascii")
+            self.assertEqual(r_mjpg.fp.readline(), b"\r\n")
+            self.assertIn("image/jpeg", part_ctype)
+            jpg_len = int(part_clen.split(":", 1)[1].strip())
+            jpg_bytes = r_mjpg.fp.read(jpg_len)
+            self.assertTrue(jpg_bytes.startswith(b"\xff\xd8"))
+            self.assertTrue(jpg_bytes.endswith(b"\xff\xd9"))
+            sconn.close()
+        finally:
+            vis.close()
+            self.assertFalse(vis.web_streamer.is_running)
+
 
 class TestONNXVisionSourceModule(unittest.TestCase):
     """
@@ -887,13 +974,23 @@ class TestONNXVisionSourceModule(unittest.TestCase):
             cfg.onnx_model_path.exists(),
             f"ONNX 파일이 존재하지 않습니다: {cfg.onnx_model_path}",
         )
-        raw_meta = "{0: 'human', 1: 'box', 2: 'pallet', 3: 'forklift', 4: 'obstacle'}"
+        raw_meta = str(cfg.onnx_class_names)
         parsed = parse_onnx_names_metadata(raw_meta, cfg.onnx_class_names)
         obs_ids = resolve_target_class_ids(parsed, cfg.obstacle_class_names)
         agv_ids = resolve_target_class_ids(parsed, cfg.agv_class_names)
 
-        self.assertEqual(obs_ids, {0, 1, 3})
-        self.assertEqual(agv_ids, set())
+        expected_obs_ids = {
+            cid
+            for cid, name in cfg.onnx_class_names.items()
+            if name in cfg.obstacle_class_names
+        }
+        expected_agv_ids = {
+            cid
+            for cid, name in cfg.onnx_class_names.items()
+            if name in cfg.agv_class_names
+        }
+        self.assertEqual(obs_ids, expected_obs_ids)
+        self.assertEqual(agv_ids, expected_agv_ids)
 
     def test_letterbox_unpad_nms_and_path_roi_hit(self) -> None:
         """
@@ -914,17 +1011,17 @@ class TestONNXVisionSourceModule(unittest.TestCase):
         self.assertEqual((meta.pad_left, meta.pad_right), (0, 0))
 
         # 후보 5개 앵커 구성 (채널 9개: cx, cy, w, h, p_human, p_box, p_pallet, p_forklift, p_obstacle)
-        # 1) S_N2_N3 중심(520, 80)의 human(cls 0, score 0.91): 320x320 공간에서 cx=162.5, cy=65.0, w=20, h=20
+        # 1) S_N2_N3 중심(508, 102)의 human(cls 0, score 0.91): 320x320 공간에서 cx=158.75, cy=71.875, w=20, h=20
         # 2) 동일 위치 중복 human(cls 0, score 0.72) -> NMS로 억제되어야 함
-        # 3) 적치 구역(TopMid: 518, 240) 위의 box(cls 1, score 0.88): cx=161.875, cy=115.0, w=18, h=18 -> 탐지는 되나 경로 밖!
-        # 4) N6(376, 385) 위의 pallet(cls 2, score 0.95) -> 대상 클래스가 아니므로 무시되어야 함!
-        # 5) N7(660, 389) 위의 forklift(cls 3, score 0.85): cx=206.25, cy=161.5625, w=20, h=20 -> 경로 침입!
+        # 3) 적치 구역(TopMid: 518, 250) 위의 box(cls 1, score 0.88): cx=161.875, cy=118.125, w=18, h=18 -> 탐지는 되나 경로 밖!
+        # 4) N6(366, 393) 위의 pallet(cls 2, score 0.95) -> 대상 클래스가 아니므로 무시되어야 함!
+        # 5) N7(651, 396) 중심 내부의 소형 forklift(cls 3, score 0.85): cx=203.4375, cy=163.75, w=8, h=8 -> N7 단독 침입!
         anchors_rows = [
-            [162.5, 65.0, 20.0, 20.0, 0.91, 0.02, 0.01, 0.01, 0.01],
-            [163.0, 65.5, 20.0, 20.0, 0.72, 0.03, 0.01, 0.01, 0.01],
-            [161.875, 115.0, 18.0, 18.0, 0.01, 0.88, 0.02, 0.01, 0.01],
-            [117.5, 160.3125, 20.0, 20.0, 0.01, 0.01, 0.95, 0.01, 0.01],
-            [206.25, 161.5625, 20.0, 20.0, 0.01, 0.01, 0.01, 0.85, 0.02],
+            [158.75, 71.875, 20.0, 20.0, 0.91, 0.02, 0.01, 0.01, 0.01],
+            [159.25, 72.25, 20.0, 20.0, 0.72, 0.03, 0.01, 0.01, 0.01],
+            [161.875, 118.125, 18.0, 18.0, 0.01, 0.88, 0.02, 0.01, 0.01],
+            [114.375, 162.8125, 20.0, 20.0, 0.01, 0.01, 0.95, 0.01, 0.01],
+            [203.4375, 163.75, 8.0, 8.0, 0.01, 0.01, 0.01, 0.85, 0.02],
         ]
         # 모델 실제 출력 형태인 [1, 9, N] 형태로 전치 구성
         raw_1x9xn = [[[anchors_rows[a][ch] for a in range(len(anchors_rows))] for ch in range(9)]]
@@ -941,7 +1038,7 @@ class TestONNXVisionSourceModule(unittest.TestCase):
         self.assertEqual(agv_boxes, [])
         # 중복 human 1개와 비대상 pallet 1개가 제외되어 총 3개(human, 적치구역 box, forklift)만 반환됨
         self.assertEqual(len(obs_boxes), 3)
-        self.assertIn((488.0, 48.0, 552.0, 112.0), obs_boxes)
+        self.assertIn((476.0, 70.0, 540.0, 134.0), obs_boxes)
 
         # MapGraph에 반영 시 적치 구역 box는 무시되고 경로 상의 S_N2_N3(human)와 N7(forklift)만 정확히 차단됨!
         graph = MapGraph(cfg)

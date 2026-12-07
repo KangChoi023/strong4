@@ -1,6 +1,6 @@
-# Raspberry Pi 4 (CPU Only) 관제 디바이스 필수 패키지
-# (Picamera2는 Raspberry Pi OS 기본 내장 또는 `sudo apt install -y python3-picamera2`로 설치)
+# Raspberry Pi 4 (CPU Only) 관제 디바이스 필수 패키지 (Mosquitto 2.x 브로커 호환)
+# (Picamera2·numpy·opencv는 `sudo apt install -y python3-numpy python3-opencv python3-picamera2 mosquitto` 권장)
 opencv-python>=4.8.0
-numpy>=1.24.0
+numpy>=1.24.0,<2.0.0
 onnxruntime>=1.16.0
-paho-mqtt>=1.6.1
+paho-mqtt==2.1.0

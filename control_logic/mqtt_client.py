@@ -4,6 +4,7 @@
       스레드 안전하게 처리하며, 오프라인 QA 시뮬레이션을 위한 인메모리 Mock 클라이언트를 함께 제공합니다.
 주요구성:
     - CarStatusMessage (데이터클래스): 파이카로부터 수신된 상태 및 통과 노드 보고 구조체
+    - parse_last_reject (함수): v0.7 상태 메시지의 last_reject 필드 정규화
     - BaseControlMQTTClient (기반클래스): 실물 MQTT와 Mock 클라이언트의 공통 추상 인터페이스
     - PahoControlMQTTClient (클래스): paho-mqtt 기반 실제 Mosquitto 브로커 연동 클라이언트
     - InMemoryMQTTClient (클래스): 브로커 없이 로컬 시뮬레이션 및 단위 테스트를 지원하는 Mock 클라이언트
@@ -48,6 +49,9 @@ class CarStatusMessage:
         timestamp (float): 파이카 측 송신 UNIX 타임스탬프
         received_at (float): 관제 디바이스가 메시지를 수신한 시각
         node_seq (Optional[int]): 교차로 감지 시마다 1씩 증가하는 선택적 시퀀스 번호 (동일 노드 후진 재방문 즉시 구분용)
+        plan_id (Optional[int]): 파이카가 지금 실행 중인 계획 번호 (v0.7, STOP 뒤·출발 전에는 None)
+        last_reject (Optional[Dict[str, object]]): 마지막으로 거부한 계획 {"plan_id", "reason"} (v0.7, 없으면 None)
+        reports_plan (bool): 상태 메시지에 plan_id 필드가 실려 왔는지 (True면 v0.7 파이카로 보고 계획 확인 수행)
     """
 
     state: str
@@ -55,6 +59,27 @@ class CarStatusMessage:
     timestamp: float
     received_at: float
     node_seq: Optional[int] = None
+    plan_id: Optional[int] = None
+    last_reject: Optional[Dict[str, object]] = None
+    reports_plan: bool = False
+
+
+def parse_last_reject(raw: object) -> Optional[Dict[str, object]]:
+    """
+    함수이름: parse_last_reject
+    기능: 상태 메시지의 last_reject 필드를 {"plan_id": int|None, "reason": str} 형태로 정규화합니다.
+    인자:
+        raw (object): 수신한 last_reject 값 (dict 또는 None)
+    리턴값:
+        Optional[Dict[str, object]]: 정규화된 거부 정보, 형식이 맞지 않거나 없으면 None
+    """
+    if not isinstance(raw, dict):
+        return None
+    pid = raw.get("plan_id")
+    return {
+        "plan_id": None if pid is None else int(pid),
+        "reason": str(raw.get("reason", "")),
+    }
 
 
 class BaseControlMQTTClient:
@@ -221,22 +246,29 @@ class PahoControlMQTTClient(BaseControlMQTTClient):
             seq_raw = data.get("node_seq")
             node_seq = None if seq_raw is None else int(seq_raw)
             msg_ts = float(data.get("timestamp", rx_ts))
+            plan_raw = data.get("plan_id")
             parsed = CarStatusMessage(
                 state=car_state,
                 passed_node=passed_node,
                 timestamp=msg_ts,
                 received_at=rx_ts,
                 node_seq=node_seq,
+                plan_id=None if plan_raw is None else int(plan_raw),
+                last_reject=parse_last_reject(data.get("last_reject")),
+                reports_plan="plan_id" in data,
             )
         except Exception as exc:
             logger.error("[MQTT RX ERROR] 잘못된 상태 페이로드 무시: %s", exc)
             return
 
         logger.debug(
-            "[MQTT RX] topic=%s state=%s passed_node=%s ts=%.3f",
+            "[MQTT RX] topic=%s state=%s passed_node=%s node_seq=%s plan_id=%s last_reject=%s ts=%.3f",
             self.config.topic_car_status,
             parsed.state,
             parsed.passed_node,
+            parsed.node_seq,
+            parsed.plan_id,
+            parsed.last_reject,
             parsed.timestamp,
         )
         with self._lock:
@@ -407,15 +439,22 @@ class InMemoryMQTTClient(BaseControlMQTTClient):
         passed_node: Optional[str] = None,
         timestamp: Optional[float] = None,
         node_seq: Optional[int] = None,
+        plan_id: Optional[int] = None,
+        last_reject: Optional[Dict[str, object]] = None,
+        reports_plan: Optional[bool] = None,
     ) -> CarStatusMessage:
         """
         함수이름: inject_car_status
-        기능: 가상 파이카 또는 테스트 코드에서 상태 보고 메시지(MOVING/STOP, passed_node, node_seq)를 관제에 주입합니다.
+        기능: 가상 파이카 또는 테스트 코드에서 상태 보고 메시지(MOVING/STOP, passed_node, node_seq,
+              v0.7 plan_id / last_reject)를 관제에 주입합니다.
         인자:
             state (str): 가상 파이카 주행 상태 ("MOVING" | "STOP")
             passed_node (Optional[str]): 최근 감지한 교차로 노드 ID (없으면 None)
             timestamp (Optional[float]): 수신 기준 타임스탬프 (None이면 현재 시각)
             node_seq (Optional[int]): 교차로 통과 이벤트 시퀀스 번호 (선택값)
+            plan_id (Optional[int]): 가상 파이카가 실행 중인 계획 번호 (v0.7)
+            last_reject (Optional[Dict[str, object]]): 마지막 거부 {"plan_id", "reason"} (v0.7)
+            reports_plan (Optional[bool]): plan_id 필드 포함 여부 (None이면 plan_id/last_reject 중 하나라도 있으면 True)
         리턴값:
             CarStatusMessage: 생성되어 주입된 상태 메시지 객체
         """
@@ -426,6 +465,13 @@ class InMemoryMQTTClient(BaseControlMQTTClient):
             timestamp=now,
             received_at=now,
             node_seq=node_seq,
+            plan_id=plan_id,
+            last_reject=parse_last_reject(last_reject),
+            reports_plan=(
+                (plan_id is not None or last_reject is not None)
+                if reports_plan is None
+                else bool(reports_plan)
+            ),
         )
         with self._lock:
             self._rx_queue.append(msg)

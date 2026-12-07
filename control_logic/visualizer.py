@@ -2,11 +2,11 @@
 모듈이름: visualizer.py
 역할: 천장 카메라 원본 프레임 위에 평상시 개방된 노드/섹터 외곽선은 숨기고,
       침입(장애물 차단) 구역은 붉은색으로, 현재 최적 경로에 포함된 섹터는 초록색으로만 깔끔하게
-      하이라이팅하여 디버그 출력 및 주행 영상 녹화 파일(mp4)을 생성합니다.
+      하이라이팅하여 8000번 포트 웹 라이브 스트리밍 및 주행 영상 녹화 파일(mp4)을 생성합니다.
 주요구성:
-    - ControlVisualizer (클래스): 침입(적색)·최적경로(녹색) 선택적 하이라이팅 및 VideoWriter 자동 녹화 관리기
+    - ControlVisualizer (클래스): 침입(적색)·최적경로(녹색) 선택적 하이라이팅, MJPEG 웹 송출 및 VideoWriter 녹화 관리기
 연동모듈:
-    - config.py, roi_base.py, map_graph.py, path_planner.py, ring_buffer.py, state_machine.py
+    - config.py, roi_base.py, map_graph.py, path_planner.py, ring_buffer.py, state_machine.py, web_streamer.py
     - orchestrator.py / main.py (매 프레임 render_and_record 호출)
 """
 
@@ -23,6 +23,7 @@ from .path_planner import PathPlan
 from .ring_buffer import RingBufferSnapshot
 from .roi_base import BBox, make_sector_id
 from .state_machine import FSMState
+from .web_streamer import ControlWebStreamer
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +44,15 @@ class ControlVisualizer:
     기능: 개방 상태의 일반 노드/섹터 윤곽선은 화면에서 숨기고, 장애물 침입이 감지된 구역은 붉은색으로,
           현재 최적 경로에 포함된 섹터는 초록색으로만 하이라이팅하여 녹화 및 출력하는 시각화 클래스입니다.
     주요속성:
-        config (ControlConfig): 해상도, FPS, 코덱, 화면 표시(display_enabled) 및 녹화(record_video) 설정 객체
+        config (ControlConfig): 해상도, FPS, 코덱, 웹 스트리밍, 화면 표시 및 녹화 설정 객체
         graph (MapGraph): ROI 다각형 좌표 및 차단 상태 조회용 맵 그래프 객체
+        web_streamer (ControlWebStreamer): 8000번 포트 내장 MJPEG 웹 라이브 스트리밍 서버
         video_path (Optional[Path]): 현재 녹화 중인 출력 동영상 파일 경로
         _writer (Optional[object]): 내부 cv2.VideoWriter 인스턴스
     주요메서드:
         create_blank_frame: 카메라 미연결 시뮬레이션용 빈 배경 프레임 생성
-        render_and_record: 적색(침입)/녹색(최적경로) 하이라이팅 합성, 파일 기록 및 선택적 모니터 출력
-        close: 녹화 파일 저장 마감 및 윈도우 자원 해제
+        render_and_record: 적색(침입)/녹색(최적경로) 하이라이팅 합성, 웹 송출, 파일 기록 및 모니터 출력
+        close: 웹 서버, 녹화 파일 및 윈도우 자원 해제
     """
 
     def __init__(
@@ -61,9 +63,9 @@ class ControlVisualizer:
     ) -> None:
         """
         함수이름: __init__
-        기능: 오버레이 시각화 모듈을 초기화하고 RECORD_VIDEO 활성화 시 OpenCV VideoWriter 파일을 생성합니다.
+        기능: 오버레이 시각화기, 8000번 포트 MJPEG 웹 스트리밍 서버 및 OpenCV VideoWriter를 초기화합니다.
         인자:
-            config (ControlConfig): 해상도, FPS, 코덱, 화면 표시 및 녹화 여부가 담긴 설정 객체
+            config (ControlConfig): 해상도, FPS, 코덱, 웹 스트리밍, 화면 표시 및 녹화 설정 객체
             graph (MapGraph): ROI 다각형 및 차단 상태를 참조할 맵 그래프 객체
             output_video_path (Optional[Path]): 저장할 영상 파일 경로 (None이면 logs/ 아래 타임스탬프 파일 자동 생성)
         리턴값:
@@ -74,26 +76,71 @@ class ControlVisualizer:
         self._writer: Optional[object] = None
         self.video_path: Optional[Path] = None
 
-        if not _HAS_CV2 and (config.display_enabled or config.record_video):
+        self.web_streamer = ControlWebStreamer(config)
+        self.web_streamer.start()
+
+        if not _HAS_CV2 and (
+            config.display_enabled or config.record_video or config.web_stream_enabled
+        ):
             logger.warning(
                 "[VISUALIZER] OpenCV(cv2)가 설치되지 않아 영상 오버레이/녹화를 건너뜁니다."
             )
             return
 
         if _HAS_CV2 and config.record_video:
-            config.log_dir.mkdir(parents=True, exist_ok=True)
-            if output_video_path is None:
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_video_path = config.log_dir / f"agv_control_{stamp}.mp4"
-            self.video_path = output_video_path
-            fourcc = cv2.VideoWriter_fourcc(*config.video_codec)
-            self._writer = cv2.VideoWriter(
-                str(output_video_path),
-                fourcc,
-                float(config.video_fps),
-                (config.frame_width, config.frame_height),
-            )
-            logger.info("[VISUALIZER] 주행 녹화 시작: %s", output_video_path)
+            self.start_recording(output_video_path)
+
+    @property
+    def is_recording(self) -> bool:
+        """
+        함수이름: is_recording
+        기능: 현재 주행 녹화(VideoWriter)가 열려 있는지 반환합니다.
+        인자:
+            없음
+        리턴값:
+            bool: 녹화 중이면 True
+        """
+        return self._writer is not None
+
+    def start_recording(self, output_video_path: Optional[Path] = None) -> None:
+        """
+        함수이름: start_recording
+        기능: 주행 녹화 mp4 파일을 엽니다 (이미 녹화 중이거나 cv2가 없으면 무시).
+              상시 실행되는 live_cam.py는 메인 접속 시 녹화를 시작하고 끊기면 멈춰 주행 단위로 파일을 나눕니다.
+        인자:
+            output_video_path (Optional[Path]): 저장 경로 (None이면 logs/agv_control_<시각>.mp4)
+        리턴값:
+            None: 반환값 없음
+        """
+        if not _HAS_CV2 or self._writer is not None:
+            return
+        self.config.log_dir.mkdir(parents=True, exist_ok=True)
+        if output_video_path is None:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            output_video_path = self.config.log_dir / f"agv_control_{stamp}.mp4"
+        self.video_path = output_video_path
+        fourcc = cv2.VideoWriter_fourcc(*self.config.video_codec)
+        self._writer = cv2.VideoWriter(
+            str(output_video_path),
+            fourcc,
+            float(self.config.video_fps),
+            (self.config.frame_width, self.config.frame_height),
+        )
+        logger.info("[VISUALIZER] 주행 녹화 시작: %s", output_video_path)
+
+    def stop_recording(self) -> None:
+        """
+        함수이름: stop_recording
+        기능: 열려 있는 주행 녹화 파일을 저장하고 닫습니다 (웹 송출은 계속).
+        인자:
+            없음
+        리턴값:
+            None: 반환값 없음
+        """
+        if self._writer is not None:
+            self._writer.release()  # type: ignore[attr-defined]
+            self._writer = None
+            logger.info("[VISUALIZER] 주행 녹화 저장 완료: %s", self.video_path)
 
     def create_blank_frame(self) -> Optional[object]:
         """
@@ -172,10 +219,29 @@ class ControlVisualizer:
         리턴값:
             Optional[object]: 하이라이팅이 합성된 BGR 이미지 배열 (cv2 미설치 시 None)
         """
+        status_payload = {
+            "fsm_state": fsm_state.value,
+            "curr_node": pose.curr_node,
+            "active_sector": pose.active_sector,
+            "heading": pose.heading,
+            "ring_buffer": list(ring_snapshot.buffer),
+            "planned_remaining_nodes": list(planned_remaining_nodes),
+        }
+
         if not _HAS_CV2:
+            self.web_streamer.buffer.update_status(status_payload)
             return None
 
-        if frame is None:
+        need_render = (
+            bool(self.config.display_enabled)
+            or (self._writer is not None)
+            or self.web_streamer.should_encode_frame()
+        )
+        if not need_render:
+            self.web_streamer.buffer.update_status(status_payload)
+            return None
+
+        if frame is None or not hasattr(frame, "copy"):
             canvas = self.create_blank_frame()
         else:
             canvas = frame.copy()  # type: ignore[attr-defined]
@@ -261,6 +327,8 @@ class ControlVisualizer:
             cv2.LINE_AA,
         )
 
+        self.web_streamer.push_bgr_frame(canvas, status_payload=status_payload)
+
         if self._writer is not None:
             self._writer.write(canvas)  # type: ignore[attr-defined]
 
@@ -273,15 +341,13 @@ class ControlVisualizer:
     def close(self) -> None:
         """
         함수이름: close
-        기능: 열려 있는 VideoWriter 스트림과 OpenCV 디버그 윈도우 자원을 안전하게 해제합니다.
+        기능: 내장 MJPEG 웹 스트리밍 서버, VideoWriter 스트림 및 OpenCV 디버그 윈도우 자원을 안전하게 해제합니다.
         인자:
             없음
         리턴값:
             None: 반환값 없음
         """
-        if self._writer is not None:
-            self._writer.release()  # type: ignore[attr-defined]
-            self._writer = None
-            logger.info("[VISUALIZER] 주행 녹화 저장 완료: %s", self.video_path)
+        self.web_streamer.stop()
+        self.stop_recording()
         if _HAS_CV2 and self.config.display_enabled:
             cv2.destroyAllWindows()

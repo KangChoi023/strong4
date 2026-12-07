@@ -60,6 +60,8 @@ class PathPlan:
         nodes (Tuple[str, ...]): 앞으로 순서대로 통과(또는 후진 경유)할 교차로 노드 ID 튜플
         commands (Tuple[str, ...]): 각 nodes[i] 교차로 감지 시 수행할 1:1 매칭 동작 튜플
         sector_count (int): 현재 위치에서 계획 종료 지점까지 이동해야 할 총 섹터(엣지) 수
+        plan_id (Optional[int]): MQTT 규약 v0.7 계획 번호 (PATH 송신 직전에 FSM이 부여, STOP은 항상 None)
+        base_node_seq (Optional[int]): 계획 계산 기준이 된 파이카 node_seq (송신 직전 최신값, STOP은 None)
     주요메서드:
         to_payload_dict: MQTT JSON 발행용 딕셔너리 변환
     """
@@ -69,6 +71,8 @@ class PathPlan:
     nodes: Tuple[str, ...]
     commands: Tuple[str, ...]
     sector_count: int
+    plan_id: Optional[int] = None
+    base_node_seq: Optional[int] = None
 
     def to_payload_dict(self, timestamp: float) -> Dict[str, object]:
         """
@@ -77,15 +81,22 @@ class PathPlan:
         인자:
             timestamp (float): 명령 생성 시각 UNIX 타임스탬프
         리턴값:
-            Dict[str, object]: cmd_type, start_cmd, nodes, commands, timestamp가 포함된 페이로드 사전
+            Dict[str, object]: cmd_type, (PATH이면 plan_id, base_node_seq), start_cmd, nodes, commands,
+                timestamp가 포함된 페이로드 사전. STOP에는 v0.7 규약대로 plan_id를 넣지 않습니다.
         """
-        return {
-            "cmd_type": self.cmd_type,
-            "start_cmd": self.start_cmd,
-            "nodes": list(self.nodes),
-            "commands": list(self.commands),
-            "timestamp": round(timestamp, 3),
-        }
+        payload: Dict[str, object] = {"cmd_type": self.cmd_type}
+        if self.cmd_type == "PATH" and self.plan_id is not None:
+            payload["plan_id"] = int(self.plan_id)
+            payload["base_node_seq"] = int(self.base_node_seq or 0)
+        payload.update(
+            {
+                "start_cmd": self.start_cmd,
+                "nodes": list(self.nodes),
+                "commands": list(self.commands),
+                "timestamp": round(timestamp, 3),
+            }
+        )
+        return payload
 
 
 def make_stop_plan() -> PathPlan:

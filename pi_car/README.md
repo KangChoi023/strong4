@@ -1,27 +1,76 @@
-# 파이카(AGV) 온보드 전방 추론 · 정지 판정 · 실시간 디스플레이 모듈 (`PI car/`)
+# 파이카(AGV) 온보드 주행 · 관제 통신(MQTT v0.7) · 전방 비상정지 통합 폴더 (`pi_car/`)
 
-관제 디바이스와는 **별도의 파이카 탑재 보드(Raspberry Pi)**로 이 폴더(`PI car/`)만 단독 이식하여 구동하는 **1인칭 전방 안전 감시 패키지(`picar_safety/`)**입니다.
+관제 디바이스와는 **별도의 파이카 탑재 보드(Raspberry Pi 4)**에 이 폴더(`pi_car/`)만 올려 구동합니다.
+**두 개의 프로세스**로 나뉘어 동작합니다.
+- `live_cam.py` (상시 실행): 전방 카메라 + ONNX 추론(`picar_safety/`) + 웹 화면(8000). 주행을 멈춰도 화면은 계속 나옵니다.
+- `car_control_mqtt.py` (주행): 라인트레이싱 + 관제 통신(`control_mqtt/`) + 경로 실행 규칙(`route_exec/`).
+  전방 감시 결과는 보드 내부 로컬 소켓(`safety_link.py`)으로 받습니다.
 
 ---
 
 ## 1. 디렉터리 구조
 
 ```text
-PI car/
+pi_car/
+├── live_cam.py                     # [상시 감시 프로세스] 카메라 + ONNX + 사다리꼴 판정 + 웹 8000, 침입 여부를 주행에 송신
+├── car_control_mqtt.py             # [주행 프로세스] 라인트레이싱·교차로·후진 + route_exec 훅 2곳 + 전방 비상정지
+├── safety_link.py                  # 두 프로세스 연결 (로컬 소켓 /tmp/agv_picar_safety.sock, 1초 끊김 시 전진 정지)
+├── motor.py / infrared.py          # Freenove 하드웨어 라이브러리 (motor.py는 pca9685.py 필요)
 ├── onnx_int8_static_nodecode.onnx  # 1인칭 시점 INT8 정적 양자화 ONNX 가중치 (입력 320x320)
 ├── requirements.txt                # 파이카 보드 필수 패키지 목록
-├── README.md                       # 단독 실행 및 타 팀원(모터·MQTT) 통합 가이드
-├── picar_safety/
-│   ├── __init__.py                 # 외부 통합용 공개 클래스 노출
-│   ├── config.py                   # 640x480 해상도, 사다리꼴 ROI 비율, B방식 판정, 디바운싱 설정
-│   ├── roi_zone.py                 # 차체 폭 여유 사다리꼴 ROI 생성 및 B방식(전체 BBox 교차) 판정기
-│   ├── onnx_detector.py            # Picamera2(OpenCV 폴백) 캡처 및 1인칭 ONNX 추론 모듈
-│   ├── safety_controller.py        # 침입 디바운싱, STOP/MOVING 일원화 상태 관리 및 후진('B') 우회 제어기
-│   ├── display_ui.py               # 실시간 오버레이 합성 (안전: 초록 / 침입: 빨강+경고배너 / FPS 표시) 및 웹 송출
-│   ├── web_streamer.py             # live_cam.py 호환 8000번 포트 다중 접속 MJPEG 라이브 웹 서버
-│   └── main.py                     # 4단계 전방 감시 단독 실행 진입점
+├── README.md                       # 본 문서
+├── control_mqtt/                   # [통신 부품] MQTT 수신·검증·대기칸·경로 리스트 보관, 상태 보고 (규약 v0.7)
+│   ├── cmd_receiver.py             #   agv/control/cmd 수신, plan_id 중복 거르기, take_pending/accept/reject/pop_next
+│   ├── status_reporter.py          #   agv/car/status 0.5초 주기 + 변화 즉시 보고 (plan_id, last_reject 포함)
+│   └── tests/                      #   pytest
+├── route_exec/                     # [실행 규칙] 수락·거부(base_node_seq, R1~R4), start_cmd·교차로 행동 실행
+│   ├── executor.py
+│   └── tests/                      #   pytest
+├── picar_safety/                   # [전방 감시] 카메라 + ONNX + 사다리꼴 침입 판정 + SafetyController + 8000포트 웹
+│   ├── config.py / roi_zone.py / onnx_detector.py / safety_controller.py
+│   ├── display_ui.py / web_streamer.py
+│   └── main.py                     #   전방 감시 단독 실행 진입점 (run_safety_pipeline)
 └── tests/
-    └── test_picar_safety.py        # B방식 교차 판정, 적치박스 비간섭, 후진 우회, 웹 스트리밍, 주석 컨벤션 테스트
+    ├── test_picar_safety.py        # B방식 교차 판정, 적치박스 비간섭, 후진 우회, 웹 스트리밍, 주석 컨벤션
+    ├── test_car_integration.py     # 주행 모듈 + route_exec + 비상정지 연동 (가짜 모터/센서)
+    └── test_safety_link.py         # 프로세스 간 연동: 침입 전달, 끊김 시 정지, 후진 우회, 재접속
+```
+
+---
+
+## 1-1. 실행 (두 프로세스)
+
+```bash
+cd ~/pi_car
+# 1) 상시 전방 감시 (먼저, 계속 켜 둠) -> 브라우저 http://<파이카_IP>:8000
+python3 live_cam.py                            # 옵션: --no-web, --port 8001, --threads 2, --conf 0.4, --display
+
+# 2) 주행 (다른 터미널, 필요할 때 껐다 켜기)
+python3 car_control_mqtt.py                    # 관제 통신 + 전방 비상정지 (기본 브로커 192.168.20.36:1883)
+python3 car_control_mqtt.py --broker 192.168.0.10
+python3 car_control_mqtt.py --no-net           # 관제 없이 키보드만 (w/x/a/d/s/q)
+python3 car_control_mqtt.py --no-safety        # 전방 비상정지 끄기 (live_cam.py 없이 테스트할 때만)
+```
+
+- `live_cam.py`가 꺼져 있거나 멈춰 감시 결과가 **1초 넘게 끊기면 전진이 막힙니다** (후진은 허용, 상태 보고 STOP).
+  다시 켜면 자동 재접속 후 이어서 진행합니다.
+- 주행 프로세스는 한 번에 하나만 접속됩니다 (두 번 실행하면 두 번째는 거절되어 전진하지 못함).
+
+- **출발은 N1 교차로 위에서** 합니다 (N1 앞 라인에서 출발하면 N1이 첫 교차로로 세어져 행동이 한 칸씩 밀림).
+- 메인 루프 순서: 센서 읽기 → 키보드 → `route_exec.tick(car)` → 비상정지 판정 → 상태별 실행.
+  교차로 중심에 멈추는 순간(`J_HOLD` 진입) `route_exec.on_junction(car)`이 호출되어 다음 행동을 실행합니다.
+- 상태 보고는 `route_exec.report_state(car)`를 사용합니다 (비상정지 중이면 `STOP`).
+- **전방 비상정지 적용 범위**: 섹터 전진 주행(`DRIVE`/`STEER`), 교차로 확인·중심 맞추기(`J_VERIFY`/`J_APPROACH`),
+  교차로 탈출(`J_EXIT`)에서만 모터를 즉시 정지합니다. 멈춘 동안 해당 동작 타이머도 멈추고, 해제되면 남은 시간만큼 이어서 진행합니다.
+  제자리 회전(`J_TURN`/`J_SETTLE`), 후진(`R_*`), 교차로 대기·정지, 후진으로 도착한 교차로의 위치 맞춤 전진에는 적용하지 않습니다.
+  후진 상태로 바뀌면 `set_drive_mode("B")`로 전방 정지를 우회하고, 전진 상태로 돌아오면 `"F"`로 감시를 재개합니다.
+
+테스트:
+
+```bash
+cd ~/pi_car
+python3 -m unittest discover -s tests -v                 # 전방 감시 + 주행 통합 (unittest)
+python3 -m pytest -q control_mqtt/tests route_exec/tests  # 통신 부품·실행 규칙 (pytest 필요)
 ```
 
 ---
@@ -48,48 +97,9 @@ python -m picar_safety.main --port 8080 --source sample_drive.mp4
 
 ---
 
-## 3. 타 팀원 모듈(모터 구동 · MQTT 통신 파서) 합치기 가이드
+## 3. 전방 감시 연동 방식 (프로세스 분리)
 
-추후 모터/통신 담당 팀원의 코드가 준비되면 `SafetyController` 하나를 공유하여 바로 연결할 수 있습니다.
-
-1. **통합 상태명 일원화 (`"STOP"` / `"MOVING"`)**:
-   - 별도의 `EMERGENCY_STOP` 구분 없이 명세에 맞춰 `controller.reported_car_state`가 `"STOP"` 또는 `"MOVING"`을 반환합니다.
-   - 관제 디바이스는 파이카가 보내는 `"STOP"` 신호가 링버퍼 크기만큼 포화되었는지 여부로 **교차로 일시 정지**와 **전방 장애물 정지**를 자동 구분합니다.
-2. **후진(`"B"`) 탈출 시 데드락 자동 방지**:
-   - 전방 장애물로 멈춘 뒤 관제에서 `start_cmd: "B"`(후진) 명령을 수신했을 때 통신 파서가 `controller.set_drive_mode("B")`를 호출해주면, 전방 카메라에 장애물이 여전히 잡혀 있어도 정지 락이 우회되어 자연스럽게 직전 교차로로 후진 복귀할 수 있습니다.
-
-```python
-import threading
-from picar_safety import PiCarSafetyConfig, SafetyController, SafetyStatus
-from picar_safety.main import run_safety_pipeline
-
-
-def handle_obstacle_stop(status: SafetyStatus) -> None:
-    # 모터 팀원 함수 연결: 즉시 바퀴 정지!
-    # motor_driver.stop_immediately()
-    print(f"[MOTOR] 전방 장애물 감지 -> 즉시 정지! ({len(status.intruding_objects)}개)")
-
-
-def handle_obstacle_clear(status: SafetyStatus) -> None:
-    # 모터 팀원 함수 연결: 주행 재개 허용!
-    # motor_driver.resume_line_tracing()
-    print("[MOTOR] 전방 클리어 -> 주행 재개 허용!")
-
-
-cfg = PiCarSafetyConfig()  # 640x480, DISPLAY_ENABLED=True
-safety_ctrl = SafetyController(cfg, on_stop=handle_obstacle_stop, on_clear=handle_obstacle_clear)
-
-# 1) 카메라 + ONNX 추론 + 실시간 디스플레이는 백그라운드(또는 메인) 스레드에서 구동
-vision_thread = threading.Thread(
-    target=run_safety_pipeline,
-    kwargs={"config": cfg, "controller": safety_ctrl},
-    daemon=True,
-)
-vision_thread.start()
-
-# 2) 통신 파서 팀원 모듈에서 명령 실행 시 구동 방향 알려주기 (후진 'B' 데드락 방지)
-# safety_ctrl.set_drive_mode(cmd)   # cmd가 "B"이면 후진 우회, "S"/"L"/"R"이면 전진 감시 활성화
-
-# 3) MQTT 상태 송신 팀원 모듈에서 주기적으로 상태 읽어가기 ("STOP" | "MOVING")
-# current_state = safety_ctrl.reported_car_state
-```
+`live_cam.py`가 `SafetyController`와 `run_safety_pipeline`을 돌리고, 추론이 끝날 때마다 시각을 기록해
+0.05초마다 (디바운싱된 침입 여부, 마지막 추론 시각)을 `safety_link.SafetyLinkServer`로 보냅니다.
+주행 측 `safety_link.RemoteSafety`가 `Car.safety`에 연결되어 `should_stop_motor`를 제공합니다:
+`(침입 또는 1초 끊김) 이고 후진("B")이 아님`. 구동 방향("F"/"B")은 주행 -> 감시로도 전달되어 웹 화면의 후진 우회 표시에 반영됩니다.

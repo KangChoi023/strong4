@@ -8,12 +8,13 @@
     - ControlStateMachine (클래스): 상태별 경로 판단, 우회/차단 대기, 통합 후진 복귀를 수행하는 핵심 제어기
 연동모듈:
     - map_graph.py, path_planner.py, ring_buffer.py (상태 입력 및 경로 계산)
+    - plan_tracker.py (MQTT 규약 v0.7 plan_id 발급, 적용·거부·유실 확인 및 재계산/연속 실패 STOP)
     - main.py (ControlOrchestrator에서 매 프레임 step 호출)
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import logging
 import time
@@ -22,6 +23,7 @@ from typing import Callable, List, Optional
 from .config import ControlConfig
 from .map_graph import AGVPose, MapGraph
 from .path_planner import PathPlan, PathPlanner, make_stop_plan
+from .plan_tracker import REJECT_TURN, PendingPlan, PlanConfirmTracker
 from .ring_buffer import RingBufferSnapshot, StatusRingBuffer
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,8 @@ class ControlStateMachine:
         last_dispatched_plan (Optional[PathPlan]): 가장 마지막으로 파이카에 전송한 명령 계획
         _active_plan_nodes (List[str]): 현재 수행 중인 경로에서 아직 통과하지 않은 잔여 노드 목록
         _pending_detour_plan (Optional[PathPlan]): DETOUR_WAIT 중 보류해 둔 우회 경로 계획
+        plan_tracker (PlanConfirmTracker): v0.7 plan_id 발급 및 적용·거부·유실 확인기
+        _giveup_hold (bool): 계획 연속 실패로 STOP을 보낸 뒤 정지 확인(링버퍼 STOP 포화)까지 새 계획 송신을 보류 중인지
     주요메서드:
         start: 초기 경로 계산 및 주행 관제 시작
         step: 매 주기 상태 판단 및 전이 수행
@@ -97,6 +101,7 @@ class ControlStateMachine:
         planner: PathPlanner,
         ring_buffer: StatusRingBuffer,
         on_dispatch: Optional[Callable[[PathPlan, float], None]] = None,
+        plan_tracker: Optional[PlanConfirmTracker] = None,
     ) -> None:
         """
         함수이름: __init__
@@ -107,6 +112,7 @@ class ControlStateMachine:
             planner (PathPlanner): BFS 경로 탐색 및 명령 변환기
             ring_buffer (StatusRingBuffer): 파이카 상태/통신 감시 링버퍼
             on_dispatch (Optional[Callable[[PathPlan, float], None]]): 명령 발행 시 호출할 전송 콜백 함수
+            plan_tracker (Optional[PlanConfirmTracker]): 외부 공유 계획 확인기 (None이면 설정값으로 자체 생성)
         리턴값:
             None: 반환값 없음
         """
@@ -122,6 +128,13 @@ class ControlStateMachine:
 
         self._pending_detour_plan: Optional[PathPlan] = None
         self._detour_baseline_sectors: int = 0
+
+        self.plan_tracker: PlanConfirmTracker = plan_tracker or PlanConfirmTracker(
+            ack_timeout=config.plan_ack_timeout,
+            max_failures=config.plan_max_failures,
+            confirm_enabled=config.plan_confirm_enabled,
+        )
+        self._giveup_hold: bool = False
 
     @property
     def active_plan_nodes(self) -> List[str]:
@@ -205,6 +218,7 @@ class ControlStateMachine:
         ):
             self._active_plan_nodes.clear()
             self._pending_detour_plan = None
+            self.plan_tracker.clear_pending()
             self._transition(FSMState.ARRIVED, f"목적지 {self.config.goal_node} 도착 완료")
             return StepOutput(prev_state, self.state, None, pose, snap, "GOAL_ARRIVED")
 
@@ -213,8 +227,22 @@ class ControlStateMachine:
 
         self._sync_plan_progress(pose)
 
+        # [v0.7] 보낸 계획의 적용·거부·유실 확인 (거부/유실이면 최신 위치 기준 재계산, 연속 실패면 STOP)
+        plan_out = self._check_plan_confirmation(prev_state, snap, ts)
+        if plan_out is not None:
+            return plan_out
+        pose = self.graph.get_pose()
+
         if snap.reconnected_just_now:
+            self._giveup_hold = False
             return self._handle_reconnected(prev_state, pose, snap, ts)
+
+        if self._giveup_hold:
+            if not snap.is_stop_saturated:
+                return StepOutput(prev_state, self.state, None, pose, snap, "PLAN_GIVEUP_HOLD")
+            self._giveup_hold = False
+            self.ring_buffer.reset_wait_saturation()
+            logger.info("[PLAN] 연속 실패 STOP 후 파이카 정지 확인 -> 계획 송신 재개")
 
         if self.state == FSMState.NORMAL:
             return self._step_normal(prev_state, pose, snap, map_changed, ts)
@@ -246,25 +274,137 @@ class ControlStateMachine:
         리턴값:
             StepOutput: 복원 처리 후 상태 및 발행 명령이 담긴 결과 객체
         """
+        return self._replan_from_current(prev_state, pose, snap, ts, "통신 복원(RECONNECTED)", "RECONNECTED")
+
+    def _replan_from_current(
+        self,
+        prev_state: FSMState,
+        pose: AGVPose,
+        snap: RingBufferSnapshot,
+        ts: float,
+        reason: str,
+        tag_prefix: str,
+    ) -> StepOutput:
+        """
+        함수이름: _replan_from_current
+        기능: 현재 위치 기준으로 경로를 다시 계산해 전송합니다. 전방 경로 -> 후진 복귀 경로 -> STOP 순으로 시도합니다.
+              (통신 복원, v0.7 계획 거부·유실 후 재계산이 공통으로 사용)
+        인자:
+            prev_state (FSMState): 스텝 시작 시점의 이전 FSM 상태
+            pose (AGVPose): 현재 파이카 위치·방향 스냅샷
+            snap (RingBufferSnapshot): 현재 링버퍼 스냅샷
+            ts (float): 명령 발행 타임스탬프
+            reason (str): 로그용 재계산 사유
+            tag_prefix (str): StepOutput 이벤트 태그 접두어 (예: "RECONNECTED" -> "RECONNECTED_PATH")
+        리턴값:
+            StepOutput: 재계산 결과 상태 및 발행 명령이 담긴 결과 객체
+        """
         self._pending_detour_plan = None
         fwd = self.planner.plan_forward(pose)
         if fwd is not None and fwd.cmd_type == "PATH":
             next_st = FSMState.REVERSING if fwd.start_cmd == "B" else FSMState.NORMAL
-            self._transition(next_st, "통신 복원(RECONNECTED) -> 즉시 경로 재전송")
+            self._transition(next_st, f"{reason} -> 즉시 경로 재전송")
             self._dispatch(fwd, ts)
-            return StepOutput(prev_state, self.state, fwd, self.graph.get_pose(), snap, "RECONNECTED_PATH")
+            return StepOutput(prev_state, self.state, fwd, self.graph.get_pose(), snap, f"{tag_prefix}_PATH")
 
         rev = self.planner.plan_reverse_recovery(pose)
         if rev.cmd_type == "PATH":
-            self._transition(FSMState.REVERSING, "통신 복원(RECONNECTED) -> 후진 복귀 경로 전송")
+            self._transition(FSMState.REVERSING, f"{reason} -> 후진 복귀 경로 전송")
             self._dispatch(rev, ts)
-            return StepOutput(prev_state, self.state, rev, self.graph.get_pose(), snap, "RECONNECTED_REVERSE")
+            return StepOutput(prev_state, self.state, rev, self.graph.get_pose(), snap, f"{tag_prefix}_REVERSE")
 
         stop_plan = make_stop_plan()
         self.ring_buffer.reset_wait_saturation()
-        self._transition(FSMState.BLOCKED_WAIT, "통신 복원(RECONNECTED) -> 경로 없음 정지 대기")
+        self._transition(FSMState.BLOCKED_WAIT, f"{reason} -> 경로 없음 정지 대기")
         self._dispatch(stop_plan, ts)
-        return StepOutput(prev_state, self.state, stop_plan, pose, snap, "RECONNECTED_BLOCKED")
+        return StepOutput(prev_state, self.state, stop_plan, pose, snap, f"{tag_prefix}_BLOCKED")
+
+    def _check_plan_confirmation(
+        self,
+        prev_state: FSMState,
+        snap: RingBufferSnapshot,
+        ts: float,
+    ) -> Optional[StepOutput]:
+        """
+        함수이름: _check_plan_confirmation
+        기능: MQTT 규약 v0.7 C4에 따라 확인 대기 중인 계획을 판정합니다.
+              - 적용(상태 plan_id 일치): 연속 실패 0으로 초기화, 그대로 진행
+              - 거부(STALE_BASE_NODE_SEQ / TURN_OUTSIDE_JUNCTION) 또는 유실(2.5초 미반영):
+                위치 추적을 송신 직전 상태로 되돌리고 그 뒤 받은 상태를 다시 적용한 다음 최신 위치 기준으로 재계산
+                (유실이면서 그 사이 파이카가 교차로를 지나지 않았으면 같은 계획을 새 번호로 재전송)
+              - BUSY_JUNCTION_ENTRY: 교차로를 지난 다음 상태(node_seq 증가)를 받은 뒤 재계산
+              - 연속 실패가 PLAN_MAX_FAILURES에 도달하면 STOP 전송 후 정지 확인까지 대기
+        인자:
+            prev_state (FSMState): 스텝 시작 시점의 이전 FSM 상태
+            snap (RingBufferSnapshot): 현재 링버퍼 스냅샷
+            ts (float): 기준 타임스탬프
+        리턴값:
+            Optional[StepOutput]: 재전송/재계산/STOP을 수행했으면 결과 객체, 계속 진행하면 None
+        """
+        tracker = self.plan_tracker
+        with tracker.lock:
+            event = tracker.poll(ts)
+            if event is None:
+                return None
+            pend = event.pending
+            if event.kind == "APPLIED":
+                logger.info("[PLAN] plan_id=%s 적용 확인", pend.plan.plan_id)
+                return None
+            resend_same = (
+                event.kind == "LOST"
+                and tracker.latest_node_seq == (pend.plan.base_node_seq or 0)
+            )
+            self._rollback_tracking(pend)
+
+        logger.warning(
+            "[PLAN] plan_id=%s %s (reason=%s, 연속 실패 %d/%d)",
+            pend.plan.plan_id, event.kind, event.reason, event.failures, tracker.max_failures,
+        )
+        if event.reason == REJECT_TURN:
+            logger.error(
+                "[PLAN] !!! TURN_OUTSIDE_JUNCTION: 섹터 위 차량에 회전(start_cmd=%s)을 지시함 - 관제 위치 추적 점검 필요 !!!",
+                pend.plan.start_cmd,
+            )
+
+        if event.failures >= tracker.max_failures:
+            tracker.reset_failures()
+            self._pending_detour_plan = None
+            self._active_plan_nodes.clear()
+            self.ring_buffer.reset_wait_saturation()
+            self._giveup_hold = True
+            self._transition(
+                FSMState.BLOCKED_WAIT,
+                f"계획 연속 {event.failures}회 실패 -> STOP 전송 후 정지 확인 대기",
+            )
+            stop_plan = make_stop_plan()
+            self._dispatch(stop_plan, ts)
+            return StepOutput(prev_state, self.state, stop_plan, self.graph.get_pose(), snap, "PLAN_GIVEUP_STOP")
+
+        if resend_same:
+            plan = replace(pend.plan, plan_id=None, base_node_seq=None)
+            self._dispatch(plan, ts)
+            return StepOutput(prev_state, self.state, plan, self.graph.get_pose(), snap, "PLAN_RESEND")
+
+        return self._replan_from_current(
+            prev_state, self.graph.get_pose(), snap, ts, f"계획 {event.kind}({event.reason})", "PLAN_REPLAN"
+        )
+
+    def _rollback_tracking(self, pend: PendingPlan) -> None:
+        """
+        함수이름: _rollback_tracking
+        기능: 파이카가 받지 않은(거부·유실) 계획 때문에 미리 바뀐 위치 추적 상태를 송신 직전으로 되돌리고,
+              송신 이후 받은 상태 메시지를 실제 실행 중인 기존 계획 기준으로 다시 적용합니다.
+              (호출 측에서 plan_tracker.lock을 잡은 상태로 호출해야 새 상태 수신과 섞이지 않습니다.)
+        인자:
+            pend (PendingPlan): 거부·유실 판정된 대기 계획
+        리턴값:
+            None: 반환값 없음
+        """
+        self.graph.import_tracking_state(pend.graph_state)
+        for msg in pend.statuses:
+            self.graph.crosscheck_mqtt_node(
+                msg.passed_node, car_state=msg.state, node_seq=msg.node_seq
+            )
 
     def _step_normal(
         self,
@@ -595,15 +735,42 @@ class ControlStateMachine:
         리턴값:
             None: 반환값 없음
         """
-        self.last_dispatched_plan = plan
-        self._active_plan_nodes = list(plan.nodes)
-        self.graph.notify_command_dispatched(plan.start_cmd, plan.nodes, plan.commands)
+        tracker = self.plan_tracker
+        if plan.cmd_type == "PATH":
+            with tracker.lock:
+                # [v0.7] 새 plan_id + 송신 직전 최신 node_seq, 되돌리기용 위치 추적 상태 저장 후 확인 대기 등록
+                plan = replace(
+                    plan,
+                    plan_id=tracker.next_plan_id(),
+                    base_node_seq=tracker.latest_node_seq,
+                )
+                graph_state = self.graph.export_tracking_state()
+                self._apply_dispatch_locally(plan)
+                tracker.register(plan, graph_state, timestamp)
+        else:
+            tracker.clear_pending()
+            self._apply_dispatch_locally(plan)
         logger.info(
-            "[CMD TX] cmd_type=%s start_cmd=%s nodes=%s commands=%s",
+            "[CMD TX] cmd_type=%s plan_id=%s base_node_seq=%s start_cmd=%s nodes=%s commands=%s",
             plan.cmd_type,
+            plan.plan_id,
+            plan.base_node_seq,
             plan.start_cmd,
             list(plan.nodes),
             list(plan.commands),
         )
         if self._on_dispatch is not None:
             self._on_dispatch(plan, timestamp)
+
+    def _apply_dispatch_locally(self, plan: PathPlan) -> None:
+        """
+        함수이름: _apply_dispatch_locally
+        기능: 송신 계획을 관제 내부 상태(최근 계획, 잔여 노드, 위치 추적기 계획 시퀀스)에 반영합니다.
+        인자:
+            plan (PathPlan): 송신할 경로 또는 정지 계획 객체
+        리턴값:
+            None: 반환값 없음
+        """
+        self.last_dispatched_plan = plan
+        self._active_plan_nodes = list(plan.nodes)
+        self.graph.notify_command_dispatched(plan.start_cmd, plan.nodes, plan.commands)

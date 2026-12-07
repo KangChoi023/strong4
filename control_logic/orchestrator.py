@@ -6,7 +6,7 @@
     - ControlOrchestrator (클래스): 관제 하위 모듈 조립, 콜백 바인딩 및 생명주기(시작/프레임처리/종료) 관리기
 연동모듈:
     - config.py, vision_interface.py, map_graph.py, path_planner.py, ring_buffer.py,
-      state_machine.py, mqtt_client.py, visualizer.py
+      state_machine.py, mqtt_client.py, visualizer.py, plan_tracker.py (MQTT 규약 v0.7 계획 확인)
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from .mqtt_client import (
     PahoControlMQTTClient,
 )
 from .path_planner import PathPlan, PathPlanner
+from .plan_tracker import PlanConfirmTracker
 from .ring_buffer import StatusRingBuffer
 from .state_machine import ControlStateMachine, StepOutput
 from .vision_interface import VisionInferencePacket
@@ -39,6 +40,7 @@ class ControlOrchestrator:
         graph (MapGraph): 3x4 맵 장애물 및 비전 차량 위치 추적기
         planner (PathPlanner): BFS 최단 경로 및 통합 명령 변환기
         ring_buffer (StatusRingBuffer): 정지 포화 및 통신 감시 링버퍼
+        plan_tracker (PlanConfirmTracker): v0.7 plan_id 발급 및 계획 적용·거부·유실 확인기 (FSM과 공유)
         mqtt (BaseControlMQTTClient): 실제 브로커 또는 Mock MQTT 통신 클라이언트
         fsm (ControlStateMachine): 6단계 관제 제어 상태 머신
         visualizer (ControlVisualizer): 디버그 오버레이 및 자동 영상 녹화기
@@ -73,6 +75,11 @@ class ControlOrchestrator:
             size=self.config.ring_buffer_size,
             comm_timeout=self.config.comm_timeout,
         )
+        self.plan_tracker = PlanConfirmTracker(
+            ack_timeout=self.config.plan_ack_timeout,
+            max_failures=self.config.plan_max_failures,
+            confirm_enabled=self.config.plan_confirm_enabled,
+        )
 
         if mqtt_client is not None:
             self.mqtt = mqtt_client
@@ -91,6 +98,7 @@ class ControlOrchestrator:
             planner=self.planner,
             ring_buffer=self.ring_buffer,
             on_dispatch=self._on_plan_dispatch,
+            plan_tracker=self.plan_tracker,
         )
         self.visualizer = ControlVisualizer(self.config, self.graph)
         self._last_poll_ts: Optional[float] = None
@@ -110,16 +118,20 @@ class ControlOrchestrator:
     def _on_car_status_rx(self, msg: CarStatusMessage) -> None:
         """
         함수이름: _on_car_status_rx
-        기능: 파이카로부터 상태 메시지 수신 시 링버퍼에 상태를 기록하고 비전 크로스체크 또는 MQTT 위치 추론을 수행합니다.
+        기능: 파이카로부터 상태 메시지 수신 시 링버퍼에 상태를 기록하고, v0.7 계획 확인기에 최신 상태를 넘긴 뒤
+              비전 크로스체크 또는 MQTT 위치 추론을 수행합니다. 계획 확인기 lock 안에서 처리하여
+              FSM의 거부·유실 되돌리기와 섞이지 않게 합니다.
         인자:
             msg (CarStatusMessage): 수신된 파이카 상태 및 통과 노드 메시지 객체
         리턴값:
             None: 반환값 없음
         """
         self.ring_buffer.record_rx(msg.state, now=msg.received_at)
-        self.graph.crosscheck_mqtt_node(
-            msg.passed_node, car_state=msg.state, node_seq=msg.node_seq
-        )
+        with self.plan_tracker.lock:
+            self.plan_tracker.on_status(msg)
+            self.graph.crosscheck_mqtt_node(
+                msg.passed_node, car_state=msg.state, node_seq=msg.node_seq
+            )
 
     def sync_pending_mqtt(self) -> None:
         """

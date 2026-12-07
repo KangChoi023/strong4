@@ -138,6 +138,8 @@ class SimulatedVisionSource(VisionSource):
             state=car_state,
             passed_node=mqtt_node,
             timestamp=self.sim_time,
+            plan_id=self._latest_plan_id(),
+            reports_plan=True,
         )
         return VisionInferencePacket(
             frame=None,
@@ -145,6 +147,22 @@ class SimulatedVisionSource(VisionSource):
             agv_bboxes=[_point_to_bbox(ax, ay, 14.0)],
             timestamp=self.sim_time,
         )
+
+
+    def _latest_plan_id(self) -> Optional[int]:
+        """
+        함수이름: _latest_plan_id
+        기능: v0.7 파이카를 흉내 내어, 관제가 마지막으로 보낸 계획의 plan_id를 "실행 중 계획"으로 돌려줍니다.
+              (모든 계획을 즉시 수락하는 가상 파이카, 마지막이 STOP이면 None)
+        인자:
+            없음
+        리턴값:
+            Optional[int]: 마지막 PATH의 plan_id, 마지막 명령이 STOP이거나 송신 이력이 없으면 None
+        """
+        payloads = self.mock_mqtt.published_payloads
+        if not payloads or payloads[-1].get("cmd_type") != "PATH":
+            return None
+        return payloads[-1].get("plan_id")  # type: ignore[return-value]
 
 
 def run_demo_simulation(roi_mode: str = "HARDCODED") -> None:

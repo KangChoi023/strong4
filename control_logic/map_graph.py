@@ -482,6 +482,45 @@ class MapGraph:
                             )
                             self._at_node = False
 
+    _TRACKING_FIELDS = (
+        "_curr_node", "_next_node", "_active_sector", "_heading", "_at_node", "_is_reversing",
+        "_node_history", "_candidate_loc", "_candidate_loc_count", "_vision_loss_frames",
+        "_has_active_vision_agv", "_planned_nodes", "_planned_commands", "_last_mqtt_node",
+        "_last_mqtt_seq", "_saw_moving_since_reverse",
+    )
+
+    def export_tracking_state(self) -> Dict[str, object]:
+        """
+        함수이름: export_tracking_state
+        기능: 파이카 위치 추적 상태(현재 노드·섹터·방향·후진 여부·계획 시퀀스·MQTT 이벤트 기준)를 복사해 반환합니다.
+              장애물 디바운싱 상태는 포함하지 않습니다. v0.7 계획이 거부·유실되었을 때 송신 직전 상태로
+              되돌리기 위해 FSM이 계획 송신 직전에 호출합니다.
+        인자:
+            없음
+        리턴값:
+            Dict[str, object]: 필드명 -> 값(리스트는 복사본) 사전
+        """
+        with self._lock:
+            state: Dict[str, object] = {}
+            for name in self._TRACKING_FIELDS:
+                value = getattr(self, name)
+                state[name] = list(value) if isinstance(value, list) else value
+            return state
+
+    def import_tracking_state(self, state: Dict[str, object]) -> None:
+        """
+        함수이름: import_tracking_state
+        기능: export_tracking_state()로 저장한 위치 추적 상태를 되돌립니다 (장애물 상태는 그대로 유지).
+        인자:
+            state (Dict[str, object]): export_tracking_state() 결과
+        리턴값:
+            None: 반환값 없음
+        """
+        with self._lock:
+            for name in self._TRACKING_FIELDS:
+                value = state[name]
+                setattr(self, name, list(value) if isinstance(value, list) else value)
+
     def _record_history(self, node_id: str, is_reversing: bool) -> None:
         """
         함수이름: _record_history

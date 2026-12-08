@@ -41,8 +41,8 @@ CAMERA_FLIP_CODE: Optional[int] = None
 #     * "BOTTOM_EDGE" (A방식 옵션): 바운딩 박스 하단 변(바닥 접지면)이 사다리꼴 내부에 들어올 때만 침입 판정
 # ============================================================================
 DEFAULT_TRAPEZOID_RATIOS: Tuple[Tuple[float, float], ...] = (
-    (147.0 / 640.0, 400.0 / 480.0),  # 좌상단: 640x480 기준 (147, 400) - 기존 좌측 빗변 (168,362)-(104,476) 위의 점
-    (463.0 / 640.0, 400.0 / 480.0),  # 우상단: 640x480 기준 (463, 400) - 기존 우측 빗변 (442,362)-(504,476) 위의 점
+    (130.0 / 640.0, 430.0 / 480.0),  # 좌상단: 640x480 기준 (147, 400) - 기존 좌측 빗변 (168,362)-(104,476) 위의 점
+    (479.0 / 640.0, 430.0 / 480.0),  # 우상단: 640x480 기준 (463, 400) - 기존 우측 빗변 (442,362)-(504,476) 위의 점
     (504.0 / 640.0, 476.0 / 480.0),  # 우하단: 640x480 기준 (504, 476) - 차체 폭 여유 반영
     (104.0 / 640.0, 476.0 / 480.0),  # 좌하단: 640x480 기준 (104, 476)
 )
@@ -72,8 +72,8 @@ ONNX_MODEL_PATH: Path = (
     Path(__file__).resolve().parent.parent / "onnx_int8_static_nodecode.onnx"
 )
 ONNX_INPUT_SIZE: Tuple[int, int] = (320, 320)
-ONNX_CONF_THRESHOLD: float = 0.40
-ONNX_IOU_THRESHOLD: float = 0.45
+ONNX_CONF_THRESHOLD: float = 0.70
+ONNX_IOU_THRESHOLD: float = 0.6
 ONNX_INTRA_THREADS: int = 3
 ASYNC_INFERENCE: bool = True
 

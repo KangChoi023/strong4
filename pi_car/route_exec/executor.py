@@ -27,7 +27,7 @@ import logging
 # ==========================================================
 # [상수구역]
 # ==========================================================
-# 차 상태 이름 (car_control_mqtt.py와 같은 문자열, 바뀌면 여기도 바꿀 것)
+# 차 상태 이름 (car.py / car_control_mqtt.py와 같은 문자열, 바뀌면 여기도 바꿀 것)
 ST_STOP = "STOP"
 ST_DRIVE = "DRIVE"
 ST_STEER = "STEER"
@@ -36,7 +36,9 @@ ST_J_APPROACH = "J_APPROACH"
 ST_J_HOLD = "J_HOLD"
 ST_J_TURN = "J_TURN"
 ST_J_SETTLE = "J_SETTLE"
-ST_J_EXIT = "J_EXIT"
+ST_J_EXIT = "J_EXIT"            # car_control_mqtt.py(이전 주행 코드)만 사용
+ST_J_ALIGN = "J_ALIGN"          # car.py: 교차로에서 직진 팔에 방향 맞춤 (제자리 회전)
+ST_J_PRE_TURN = "J_PRE_TURN"    # car.py: 정렬 후 회전 전 잠깐 정지
 ST_R_DRIVE = "R_DRIVE"
 ST_R_STEER = "R_STEER"
 ST_R_EXIT = "R_EXIT"
@@ -44,8 +46,9 @@ ST_R_EXIT = "R_EXIT"
 FORWARD_STATES = (ST_DRIVE, ST_STEER)
 REVERSE_STATES = (ST_R_DRIVE, ST_R_STEER)
 ENTERING_STATES = (ST_J_VERIFY, ST_J_APPROACH)
-TURNING_STATES = (ST_J_TURN, ST_J_SETTLE, ST_J_EXIT, ST_R_EXIT)
-# 회전·탈출 중: 받은 행동은 이 동작이 끝난 뒤 실행 (R4)
+TURNING_STATES = (ST_J_ALIGN, ST_J_PRE_TURN, ST_J_TURN, ST_J_SETTLE, ST_J_EXIT, ST_R_EXIT)
+# 정렬·회전·탈출 중: 받은 행동은 이 동작이 끝난 뒤 실행 (R4)
+# [2026-12-07] car.py(센서 회전 방식)의 J_ALIGN, J_PRE_TURN 추가. J_EXIT는 이전 주행 코드 호환용으로 유지
 
 MOVING_STATES = FORWARD_STATES + REVERSE_STATES + ENTERING_STATES + TURNING_STATES
 # 관제에 MOVING으로 보고할 상태. J_HOLD와 STOP은 STOP (명세 5장)

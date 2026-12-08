@@ -83,6 +83,8 @@ CAR_STATE_MAP = {
     "STEER": STATE_MOVING,
     "J_VERIFY": STATE_MOVING,
     "J_APPROACH": STATE_MOVING,
+    "J_ALIGN": STATE_MOVING,     # car.py(ver12): 교차로 직진 팔 정렬(제자리 회전)
+    "J_PRE_TURN": STATE_MOVING,  # car.py(ver12): 회전 전 잠깐 정지
     "J_TURN": STATE_MOVING,
     "J_SETTLE": STATE_MOVING,
     "J_EXIT": STATE_MOVING,

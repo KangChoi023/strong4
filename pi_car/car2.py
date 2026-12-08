@@ -9,14 +9,12 @@
 #  car_previous / car_before_final / car_backup 은 이전 구조(좌우 2값 제어)라 합치지 않음
 #
 #  2026-12-03 추가
-#    - (car2.py) 배터리 7.5V 이하면 LOW 출력 -> car2-volt.py 에서 전압 비례로 바뀜
+#    - 배터리 전압별 출력 (3-2. 참고): 7.5V 이하면 LOW 출력, 넘으면 기존(HIGH) 출력
 #    (키 배치는 원래대로: w 전진 / x 후진 / a 좌 / d 우 / s 정지 / q 종료)
 #    - 출발 보정: 정지 상태에서 출발할 때 0.15초 동안 출력을 올렸다가 원래대로 (1. 참고)
 #  [2026-12-03] 로그 파일 기능 추가 (맨 아래 '로그 파일' 부분)
 #    터미널에 찍히는 내용(0.1초 상태 줄 포함)을 그대로 logs/ 폴더에 저장 + 누른 키 + 에러
-#  [2026-12-04] car2-volt.py : car2.py + 전압 비례 출력 (3-2.)
-#    LOW/HIGH 2단계 대신 출력 = 적힌 값 x (기준 7.63V / 지금 전압). 회전은 시간 기준 그대로
-#    파이 car2.py 값 반영: 접근 0.30 / 우회전 0.65 / 회전 전진 보정 125
+#    시작할 때 배터리 전압을 1초 동안 재서 기록 (기록용, 주행 출력에는 영향 없음)
 # ==========================================
 
 import sys
@@ -27,8 +25,6 @@ import tty
 import traceback
 import queue
 import json
-import statistics
-from collections import deque
 
 try:
     import paho.mqtt.client as mqtt
@@ -255,7 +251,7 @@ JUNCTION_CONFIRM_TIME = 0.08
 JUNCTION_REARM_TIME = 0.30
 
 JUNCTION_APPROACH_SPEED = 450
-JUNCTION_APPROACH_TIME = 0.30
+JUNCTION_APPROACH_TIME = 0.3
 # (car.py / car1.py 는 0.35)
 
 JUNCTION_TURN_SPEED = 1520
@@ -329,53 +325,70 @@ REVERSE_EXIT_MAX_TIME = 1.50
 
 
 # ==========================================
-# 3-2. 배터리 전압 비례 출력
+# 3-2. 배터리 전압별 출력
 # ==========================================
-#  출력 = 적힌 값 x (POWER_REF_VOLTAGE / 지금 전압). 시간 값은 그대로
-#  시작: 1초 중간값 / STOP, J_HOLD: 0.2초마다 재서 2초 중간값
-#  달리는 중에는 안 바꿈. DEADBAND 이상 차이 날 때만 바꿈
+#
+#  모터 출력은 PWM 비율이라 배터리 전압이 내려가면 같은 값이어도 힘이 약해짐.
+#  (특히 교차로 회전은 시간 기준이라 배터리가 낮으면 90도보다 덜 돎)
+#  -> 시작할 때 배터리 전압을 재서 출력 세트를 고른다.
+#
+#    전압 > BATTERY_LOW_VOLTAGE  : HIGH = 위 1~3-1 에 적힌 값 그대로
+#    전압 <= BATTERY_LOW_VOLTAGE : LOW  = 아래 POWER_PROFILE_LOW 값으로 바꿔서 사용
+#
+#  - 모터가 멈춘 정지(STOP) 상태에서만 잰다 (달리는 중에는 전압이 처져서 부정확)
+#    프로그램 시작 시 1번 + 정지 상태에서 BATTERY_RECHECK_INTERVAL 마다 다시 잼
+#  - 달리는 중에는 출력 세트를 절대 바꾸지 않음
+#  - 한 번 LOW 가 되면 프로그램을 끝낼 때까지 LOW 유지
+#    (배터리는 쓰는 중에 다시 올라가지 않으므로, 7.5V 근처에서 왔다갔다 하는 것 방지)
+#  - 전압을 못 읽으면 HIGH 로 주행하고 경고만 출력
 
 BATTERY_CHECK_ENABLE = True
-# False 면 항상 x1.00
+# False 로 두면 전압을 재지 않고 항상 HIGH 출력
 
-POWER_REF_VOLTAGE = 7.63
-# 위 값들이 맞던 전압 (12/04 좌회전 잘됨 7.67V / 우회전 잘됨 7.59~7.63V)
-
-POWER_SCALE_MIN = 0.85
-POWER_SCALE_MAX = 1.20
-
-BATTERY_VALID_MIN = 6.5
-BATTERY_VALID_MAX = 8.6
-# 이 범위 밖이면 측정 오류로 무시
+BATTERY_LOW_VOLTAGE = 7.5
+# 이 값 이하이면 LOW 출력
 
 BATTERY_PCB_VERSION = 2
-# params.json 의 Pcb_Version
+# 확장 보드 버전 (params.json 의 Pcb_Version 과 같게). 전압 환산 계수가 달라짐
+#   1 -> 측정값 x 3.3V 기준 x 3 / 2 -> 측정값 x 5.2V 기준 x 2  (Freenove adc.py / test.py 와 같은 계산)
 
-BATTERY_STARTUP_TIME = 1.0
-BATTERY_SAMPLE_INTERVAL = 0.2
-BATTERY_WINDOW = 10
-BATTERY_DEADBAND = 0.10
-BATTERY_MEASURE_STATES = (ST_STOP, ST_J_HOLD)
+BATTERY_SAMPLES = 5
+# 몇 번 읽어서 평균 낼지
 
-POWER_SCALE_KEYS = (
-    "FORWARD_SPEED",
-    "SEARCH_FORWARD_SPEED",
-    "STEER_PROFILE",
-    "KICK_PROFILE",
-    "START_BOOST_SPEED",
-    "FOLLOW_MAX_SPEED",
-    "JUNCTION_APPROACH_SPEED",
-    "JUNCTION_TURN_SPEED",
-    "JUNCTION_TURN_FORWARD_BIAS",
-    "TURN_EXIT_SPEED",
-    "EXIT_SEARCH_SPEED",
-    "REVERSE_SPEED",
-    "REVERSE_STEER_PROFILE",
-)
-# 배율을 곱할 값 (car2.py 의 LOW 세트와 같은 항목)
+BATTERY_RECHECK_INTERVAL = 2.0
+# 정지 상태에서 다시 재는 주기 (초)
 
-POWER_BASE = {name: globals()[name] for name in POWER_SCALE_KEYS}
-# 기준 전압 값 (자동 복사)
+# LOW 출력 세트 (7.5V 이하)
+#   처음 값은 HIGH 의 약 1.1배 (8.0V -> 7.3V 로 떨어진 만큼 보정).
+#   시간 값(90도 회전 시간 등)은 그대로 두고 속도로 보정함.
+#   트랙에서 돌려 보고 맞춰서 수정할 것. 여기 없는 설정은 LOW 에서도 HIGH 와 같음.
+POWER_PROFILE_LOW = {
+    "FORWARD_SPEED": 500,  # HIGH 450
+    "SEARCH_FORWARD_SPEED": 390,  # HIGH 350
+    "STEER_PROFILE": {
+        #            앞in  앞out  뒤in  뒤out
+        LV_SOFT: (170, 830, 170, 720),  # HIGH (150, 750, 150, 650)
+        LV_HARD: (-110, 1050, 0, 940),  # HIGH (-100, 950, 0, 850)
+        LV_SEARCH: (-500, 1100, 0, 990),  # HIGH (-500, 1000, 0, 900)
+    },
+    "KICK_PROFILE": (500, 940, 500, 940),  # HIGH (450, 850, 450, 850)
+    "START_BOOST_SPEED": 880,  # HIGH 800
+    "FOLLOW_MAX_SPEED": 1100,  # HIGH 1000 (LOW 조향값이 잘리지 않게 같이 올림)
+    "JUNCTION_APPROACH_SPEED": 500,  # HIGH 450
+    "JUNCTION_TURN_SPEED": 1650,  # HIGH 1500
+    "JUNCTION_TURN_FORWARD_BIAS": 170,  # HIGH 150
+    "TURN_EXIT_SPEED": 500,  # HIGH 450
+    "EXIT_SEARCH_SPEED": 330,  # HIGH 300
+    "REVERSE_SPEED": 440,  # HIGH 400
+    "REVERSE_STEER_PROFILE": {
+        #           앞line 앞opp  뒤line 뒤opp
+        LV_SOFT: (550, 330, 550, 330),  # HIGH (500, 300, 500, 300)
+        LV_HARD: (720, 170, 720, 170),  # HIGH (650, 150, 650, 150)
+    },
+}
+
+POWER_PROFILE_HIGH = {name: globals()[name] for name in POWER_PROFILE_LOW}
+# HIGH = 위에 적힌 값 그대로 (자동으로 복사. 직접 고칠 필요 없음)
 
 
 # ==========================================
@@ -496,22 +509,11 @@ def direction_from_ir(value):
     return None
 
 
-def scale_value(value, scale):
+def apply_power_profile(name):
+    """출력 세트 적용 (모듈 설정값을 통째로 바꿈. 각 함수는 실행할 때 설정값을 읽음)"""
 
-    if isinstance(value, dict):
-        return {k: scale_value(v, scale) for k, v in value.items()}
-
-    if isinstance(value, tuple):
-        return tuple(scale_value(v, scale) for v in value)
-
-    return int(round(value * scale))
-
-
-def apply_power_scale(scale):
-    """기준 값 x 배율로 출력 설정 교체"""
-
-    for name, base in POWER_BASE.items():
-        globals()[name] = scale_value(base, scale)
+    profile = POWER_PROFILE_LOW if name == "LOW" else POWER_PROFILE_HIGH
+    globals().update(profile)
 
 
 class BatteryMonitor:
@@ -558,7 +560,13 @@ class BatteryMonitor:
 
     def read_voltage(self):
 
-        return round(self._read_once(), 2)
+        total = 0.0
+
+        for _ in range(BATTERY_SAMPLES):
+            total += self._read_once()
+            time.sleep(0.005)
+
+        return round(total / BATTERY_SAMPLES, 2)
 
     def close(self):
 
@@ -848,14 +856,11 @@ class Car:
 
         self.last_print = 0.0
 
-        # 배터리 / 출력 배율
+        # 배터리 / 출력 세트
         self.battery = None  # BatteryMonitor (main 에서 연결)
         self.battery_v = None  # 마지막으로 잰 전압
-        self.power_scale = 1.0  # 기준 전압 / 측정 전압
-        self.scale_volt = None  # 배율을 정한 전압
-        self.battery_samples = deque(maxlen=BATTERY_WINDOW)
-        self.battery_next = 0.0
-        self.battery_error_shown = False
+        self.power_profile = "HIGH"  # 지금 쓰는 출력 세트
+        self.battery_checked = -1e9  # 마지막으로 잰 시각
 
         # 출발 보정
         self.boost_until = None  # 이 시각까지 출력을 올림 (None = 보정 없음)
@@ -2054,112 +2059,48 @@ class Car:
         )
 
     # ======================================
-    # 18-4. 배터리 전압 -> 출력 배율
+    # 18-4. 배터리 전압 -> 출력 세트
     # ======================================
 
-    def set_power_from_voltage(self, volt):
+    def check_battery(self, now, force=False):
+        """정지 상태에서만 호출. 전압을 재서 HIGH / LOW 출력 세트 선택"""
 
-        scale = round(clamp(POWER_REF_VOLTAGE / volt, POWER_SCALE_MIN, POWER_SCALE_MAX), 2)
+        if not BATTERY_CHECK_ENABLE or self.battery is None:
+            return
 
-        apply_power_scale(scale)
+        if not force and now - self.battery_checked < BATTERY_RECHECK_INTERVAL:
+            return
 
-        self.power_scale = scale
-        self.scale_volt = volt
-        self.battery_v = volt
-
-    def power_text(self):
-
-        return (
-            f"출력 x{self.power_scale:.2f} (기준 {POWER_REF_VOLTAGE}V)"
-            f" | 직진 {FORWARD_SPEED} / 회전 {JUNCTION_TURN_SPEED}"
-            f" / 전진보정 {JUNCTION_TURN_FORWARD_BIAS}"
-        )
-
-    def read_battery_once(self):
+        self.battery_checked = now
 
         try:
             volt = self.battery.read_voltage()
         except Exception as e:
-            if not self.battery_error_shown:
-                print(f"\n[BATTERY] 전압 읽기 실패 ({e}) -> x{self.power_scale:.2f} 유지", flush=True)
-                self.battery_error_shown = True
-            return None
-
-        if not BATTERY_VALID_MIN <= volt <= BATTERY_VALID_MAX:
-            log_file_only(f"[BATTERY] {volt:.2f}V 무시 (범위 밖)")
-            return None
-
-        return volt
-
-    def measure_battery_startup(self):
-        """시작할 때 1초 동안 재서 중간값으로 배율 결정"""
-
-        if not BATTERY_CHECK_ENABLE or self.battery is None:
+            print(
+                f"\n[BATTERY] 전압 읽기 실패 ({e}) -> {self.power_profile} 출력 유지",
+                flush=True,
+            )
             return
 
-        values = []
-        end = time.monotonic() + BATTERY_STARTUP_TIME
-
-        while True:
-
-            volt = self.read_battery_once()
-
-            if volt is not None:
-                values.append(volt)
-
-            if time.monotonic() >= end:
-                break
-
-            time.sleep(0.05)
-
-        if not values:
-            print("[BATTERY] 믿을 수 있는 전압값 없음 -> x1.00", flush=True)
-            return
-
-        volt = round(statistics.median(values), 2)
-
-        self.set_power_from_voltage(volt)
-
-        print(
-            f"[BATTERY] {volt:.2f}V (1초 중간값, {len(values)}번: 최소 {min(values):.2f} / 최대 {max(values):.2f})"
-            f" -> {self.power_text()}",
-            flush=True,
-        )
-
-    def track_battery(self, now):
-        """STOP / J_HOLD 에서만 재고, 2초 중간값이 DEADBAND 이상 바뀌면 배율 갱신"""
-
-        if not BATTERY_CHECK_ENABLE or self.battery is None:
-            return
-
-        if self.state not in BATTERY_MEASURE_STATES:
-            self.battery_samples.clear()
-            return
-
-        if now < self.battery_next:
-            return
-
-        self.battery_next = now + BATTERY_SAMPLE_INTERVAL
-
-        volt = self.read_battery_once()
-
-        if volt is None:
-            return
-
-        self.battery_samples.append(volt)
-
-        if len(self.battery_samples) < BATTERY_WINDOW:
-            return
-
-        volt = round(statistics.median(self.battery_samples), 2)
         self.battery_v = volt
 
-        if self.scale_volt is not None and abs(volt - self.scale_volt) < BATTERY_DEADBAND:
+        if self.power_profile == "LOW":
             return
+            # 한 번 LOW 가 되면 끝날 때까지 유지
 
-        self.set_power_from_voltage(volt)
+        new_profile = "LOW" if volt <= BATTERY_LOW_VOLTAGE else "HIGH"
 
-        print(f"\n[BATTERY] {volt:.2f}V (2초 중간값) -> {self.power_text()}", flush=True)
+        if force or new_profile != self.power_profile:
+
+            apply_power_profile(new_profile)
+            self.power_profile = new_profile
+
+            print(
+                f"\n[BATTERY] {volt:.2f}V -> {new_profile} 출력"
+                f" (기준 {BATTERY_LOW_VOLTAGE}V 이하면 LOW)"
+                f" | 직진 {FORWARD_SPEED} / 회전 {JUNCTION_TURN_SPEED}",
+                flush=True,
+            )
 
     # ======================================
     # 19. 키보드 제어
@@ -2255,7 +2196,7 @@ class Car:
             f"ACTION={self.action:<20} | "
             f"DIR={self.line_dir:>2} | "
             f"GAIN={self.steer_gain:.2f} | "
-            f"PWR=x{self.power_scale:.2f} | "
+            f"PWR={self.power_profile} | "
             f"MOTOR={motor_text}",
             flush=True,
         )
@@ -2290,9 +2231,11 @@ class Car:
 # ==========================================
 #  터미널에 찍히는 모든 줄(0.1초마다 상태 줄 포함)에 '프로그램 시작 후 지난 시간(초)'을 붙여서
 #  logs/car2_날짜_시간.log 에 저장. 누른 키와 에러도 같이 기록.
+#  시작할 때 배터리 전압을 1초 동안 재서 중간값을 기록 (기록용. 주행 출력에는 영향 없음)
 #  주행 동작은 하나도 바뀌지 않음
 
 import os  # noqa: E402
+import statistics  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 LOG_FILE_ENABLE = True
@@ -2303,8 +2246,14 @@ LOG_DIR = "logs"
 LOG_DIR_FALLBACK = os.path.expanduser("~/car_logs")
 # LOG_DIR 에 못 쓰면 (권한 문제 등) 여기에 저장
 
-LOG_NAME = "car2-volt"
+LOG_NAME = "car2"
 # 로그 파일 이름 앞부분
+
+LOG_BATTERY_REF = True
+# 시작할 때 배터리 전압 기록 (1초 동안 0.05초마다 재서 중간값, car3.py 와 같은 방식)
+LOG_BATTERY_PCB_VERSION = 2
+# 확장 보드 버전 (params.json 의 Pcb_Version)
+
 
 class _TeeLog:
     """print 출력을 터미널과 로그 파일에 같이 씀 (파일에는 줄 앞에 지난 시간)"""
@@ -2420,6 +2369,64 @@ def stop_file_log():
     _LOG = None
 
 
+def log_battery_reference():
+    """기록용 배터리 전압 (1초 동안 재서 중간값). 주행 출력에는 영향 없음"""
+
+    if not LOG_BATTERY_REF:
+        return
+
+    try:
+        import smbus
+
+        bus = smbus.SMBus(1)
+    except Exception as e:
+        print(f"[BATTERY 기록] 측정 불가 ({e})", flush=True)
+        return
+
+    scale = 3.3 / 255.0 * 3 if LOG_BATTERY_PCB_VERSION == 1 else 5.2 / 255.0 * 2
+    ch = 2
+    command = 0x84 | ((((ch << 2) | (ch >> 1)) & 0x07) << 4)
+
+    values = []
+    end = time.monotonic() + 1.0
+
+    while time.monotonic() < end:
+
+        try:
+            bus.write_byte(0x48, command)
+            last = bus.read_byte(0x48)
+
+            for _ in range(10):
+                value = bus.read_byte(0x48)
+                if value == last:
+                    break
+                last = value
+
+            volt = last * scale
+
+            if 6.5 <= volt <= 8.6:
+                values.append(volt)
+
+        except Exception:
+            pass
+
+        time.sleep(0.05)
+
+    try:
+        bus.close()
+    except Exception:
+        pass
+
+    if values:
+        print(
+            f"[BATTERY 기록] {statistics.median(values):.2f}V (1초 중간값, {len(values)}번:"
+            f" 최소 {min(values):.2f} / 최대 {max(values):.2f})",
+            flush=True,
+        )
+    else:
+        print("[BATTERY 기록] 믿을 수 있는 전압값 없음", flush=True)
+
+
 def main():
 
     car = None
@@ -2433,15 +2440,20 @@ def main():
 
         car = Car()
 
-        # 배터리 전압 -> 출력 배율
+        # 배터리 전압 재서 출력 세트 고르기 (모터 정지 상태)
         if BATTERY_CHECK_ENABLE:
 
             try:
                 car.battery = BatteryMonitor()
             except Exception as e:
-                print(f"[BATTERY] ADC 연결 실패 ({e}) -> x1.00", flush=True)
+                print(
+                    f"[BATTERY] ADC 연결 실패 ({e}) -> HIGH 출력으로 주행", flush=True
+                )
 
-            car.measure_battery_startup()
+            car.check_battery(time.monotonic(), force=True)
+
+        log_battery_reference()
+        # 기록용 (출력 세트는 위 check_battery 결과 그대로)
 
         if log_path:
             print(f"로그 파일: {log_path}", flush=True)
@@ -2493,10 +2505,12 @@ def main():
         )
         print("====================================")
         if car.battery_v is not None:
-            print(f"Battery: {car.battery_v:.2f}V -> {car.power_text()}")
+            print(
+                f"Battery: {car.battery_v:.2f}V -> {car.power_profile} 출력"
+                f" (LOW <= {BATTERY_LOW_VOLTAGE}V)"
+            )
         else:
-            print(f"Battery: 측정 안 함 -> {car.power_text()}")
-        print("Turn bias:", JUNCTION_TURN_FORWARD_BIAS)
+            print(f"Battery: 측정 안 함 -> {car.power_profile} 출력")
         print("====================================")
         print("w=START / STRAIGHT")
         print("x=REVERSE")
@@ -2554,8 +2568,9 @@ def main():
                 car.apply_deferred()
                 # 회전/탈출 중 받아 둔 start_cmd 가 있으면 동작이 끝난 뒤 실행 (R4)
 
-            # STOP / J_HOLD 에서만 전압 측정
-            car.track_battery(now)
+            # 정지 상태에서만 배터리 재측정 (달리는 중에는 출력 세트를 바꾸지 않음)
+            if car.state == ST_STOP:
+                car.check_battery(now)
 
             # 상태별 실행
             state = car.state

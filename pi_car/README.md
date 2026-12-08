@@ -13,11 +13,9 @@
 ```text
 pi_car/
 ├── live_cam.py                     # [상시 감시 프로세스] 카메라 + ONNX + 사다리꼴 판정 + 웹 8000, 침입 여부를 주행에 송신
-├── car_control_mqtt.py             # [주행 프로세스] car2-volt.py 주행 동작 + route_exec 훅 2곳 + 전방 비상정지
-├── car2-volt.py                    # 주행 동작 원본 (조향 감쇠·출발 보정·배터리 전압 비례 출력·로그 파일), 참고용 보관
-├── logs/                           # 실행 시 자동 생성: car_control_mqtt_<시각>.log (터미널 출력 + 통신·감시 로그 + 누른 키)
+├── car_control_mqtt.py             # [주행 프로세스] 라인트레이싱·교차로·후진 + route_exec 훅 2곳 + 전방 비상정지
 ├── safety_link.py                  # 두 프로세스 연결 (로컬 소켓 /tmp/agv_picar_safety.sock, 1초 끊김 시 전진 정지)
-├── motor.py / infrared.py / pca9685.py  # Freenove 하드웨어 라이브러리 (배터리 전압은 확장 보드 ADC를 smbus로 직접 읽음)
+├── motor.py / infrared.py          # Freenove 하드웨어 라이브러리 (motor.py는 pca9685.py 필요)
 ├── onnx_int8_static_nodecode.onnx  # 1인칭 시점 INT8 정적 양자화 ONNX 가중치 (입력 320x320)
 ├── requirements.txt                # 파이카 보드 필수 패키지 목록
 ├── README.md                       # 본 문서
@@ -34,7 +32,7 @@ pi_car/
 │   └── main.py                     #   전방 감시 단독 실행 진입점 (run_safety_pipeline)
 └── tests/
     ├── test_picar_safety.py        # B방식 교차 판정, 적치박스 비간섭, 후진 우회, 웹 스트리밍, 주석 컨벤션
-    ├── test_car_integration.py     # 주행 모듈 + route_exec + 비상정지·출발 보정 연동 (가짜 모터/센서)
+    ├── test_car_integration.py     # 주행 모듈 + route_exec + 비상정지 연동 (가짜 모터/센서)
     └── test_safety_link.py         # 프로세스 간 연동: 침입 전달, 끊김 시 정지, 후진 우회, 재접속
 ```
 
@@ -54,8 +52,6 @@ python3 car_control_mqtt.py --no-net           # 관제 없이 키보드만 (w/x
 python3 car_control_mqtt.py --no-safety        # 전방 비상정지 끄기 (live_cam.py 없이 테스트할 때만)
 ```
 
-- 주행 동작은 `car2-volt.py`를 따릅니다: 교차로 접근 0.30초, 우회전 0.65초, 회전 전진 보정 125, 조향 감쇠,
-  정지 상태 출발 시 0.15초 출발 보정(비상정지 해제 후 재출발 포함), 배터리 전압 비례 출력(기준 7.63V, 정지·교차로 대기 중 측정).
 - `live_cam.py`가 꺼져 있거나 멈춰 감시 결과가 **1초 넘게 끊기면 전진이 막힙니다** (후진은 허용, 상태 보고 STOP).
   다시 켜면 자동 재접속 후 이어서 진행합니다.
 - 주행 프로세스는 한 번에 하나만 접속됩니다 (두 번 실행하면 두 번째는 거절되어 전진하지 못함).

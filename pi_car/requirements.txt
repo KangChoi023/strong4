@@ -1,7 +1,0 @@
-# 파이카(AGV) 온보드 1인칭 전방 감시 및 디스플레이 필수 패키지
-# (Picamera2는 Raspberry Pi OS 기본 내장 또는 `sudo apt install -y python3-picamera2`로 설치)
-opencv-python>=4.8.0
-numpy>=1.24.0
-onnxruntime>=1.16.0
-# 관제 MQTT 통신 (control_mqtt, 규약 v0.7)
-paho-mqtt==2.1.0

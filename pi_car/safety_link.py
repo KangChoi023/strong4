@@ -214,6 +214,7 @@ class RemoteSafety:
     기능: 주행 프로세스용 전방 감시 대리 객체. Car.safety에 연결되며 SafetyController와 같은
           should_stop_motor / set_drive_mode 인터페이스를 제공합니다.
           should_stop_motor = (전방 침입 또는 감시 결과 끊김) 이고 후진("B")이 아닐 때 True.
+          intrusion_alarm = 감시 결과가 살아 있고 전방 침입이 확인된 상태 (부저용, 구동 방향 무관).
     주요속성:
         stale_timeout (float): 감시 결과 끊김 판정 시간(초)
         _intrusion (bool): 마지막으로 받은 침입 여부
@@ -346,6 +347,20 @@ class RemoteSafety:
             return "감시 끊김"
         with self._lock:
             return "전방 장애물" if self._intrusion else "없음"
+
+    @property
+    def intrusion_alarm(self):
+        """
+        함수이름: intrusion_alarm
+        기능: 부저용. 감시 결과가 살아 있고(끊김 아님) 전방 침입이 확인된 상태인지 반환합니다.
+              구동 방향(후진 "B")과 상관없고, 감시 끊김만으로는 True가 되지 않습니다.
+        인자: 없음
+        리턴값:
+            bool: 침입 확인 중이면 True
+        """
+        stale = self.stale
+        with self._lock:
+            return (not stale) and self._intrusion
 
     @property
     def should_stop_motor(self):

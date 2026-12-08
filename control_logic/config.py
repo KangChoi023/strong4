@@ -26,7 +26,7 @@ GRID_COLS: int = 4
 
 START_NODE: str = "N1"
 GOAL_NODE: str = "N12"
-INIT_HEADING: str = "E"
+INIT_HEADING: str = "S"
 
 NODE_COORDS: Dict[str, Tuple[int, int]] = {
     "N1": (0, 0), "N2": (0, 1), "N3": (0, 2), "N4": (0, 3),
@@ -123,7 +123,7 @@ CAMERA_FLIP_CODE: Optional[int] = None
 # - COMM_TIMEOUT (float): 마지막 상태 수신 후 이 시간(초) 초과 시에만 NONE을 기록하여 발행 주기 차이를 보정
 #     MQTT 규약 v0.7 C1: 1.5초 (파이카 보고 주기 0.5초의 3배). 이후 NONE 5칸이 차는 시점(약 2.5초)에 DISCONNECTED
 # ============================================================================
-RING_BUFFER_SIZE: int = 5
+RING_BUFFER_SIZE: int = 10
 STATUS_POLL_INTERVAL: float = 0.2
 COMM_TIMEOUT: float = 1.5
 
@@ -171,7 +171,7 @@ WEB_JPEG_QUALITY: int = 65
 WEB_MAX_FPS: float = 5.0
 
 DISPLAY_ENABLED: bool = False
-RECORD_VIDEO: bool = True
+RECORD_VIDEO: bool = False
 SHOW_IDLE_ROI_WIREFRAME: bool = False
 VIDEO_FPS: float = 15.0
 VIDEO_CODEC: str = "mp4v"

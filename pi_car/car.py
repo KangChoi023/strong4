@@ -6,8 +6,7 @@
       - 교차로 정렬(J_ALIGN), 회전 전 정지(J_PRE_TURN), 센서 확인 회전(J_TURN: LEAVE -> SEEK), 안정화(J_SETTLE)
       - 직선 후진(R_DRIVE), 교차로 후진 통과(R_EXIT), 회전·후진 시간 초과 시 자체 정지
     관제 통신(MQTT 규약 v0.7)은 control_mqtt, 경로 실행 판단은 route_exec가 맡고
-    이 파일은 훅 3곳(메인 루프의 route_exec.tick, 교차로 확인 시 route_exec.on_junction_confirmed,
-    교차로 중심 도착 시 route_exec.on_junction)만 둔다.
+    이 파일은 훅 2곳(메인 루프의 route_exec.tick, 교차로 중심 도착 시 route_exec.on_junction)만 둔다.
     전방 안전 감시(카메라 + ONNX)는 상시 실행되는 live_cam.py가 담당하고, 로컬 소켓(safety_link.RemoteSafety)으로
     받은 결과로 비상정지(estop_active)를 결정한다. 감시 결과가 1초 넘게 끊기면 전진을 막는다 (후진은 허용).
 주요구성:
@@ -36,6 +35,7 @@ import logging
 import select
 import sys
 import termios
+import threading
 import time
 import traceback
 import tty
@@ -569,8 +569,7 @@ REVERSE_EXIT_MAX_TIME = 1.50
 #    상태 보고                                 -> control_mqtt.status_reporter
 #    수락·거부, start_cmd(R1~R4), 교차로 행동  -> route_exec (J_ALIGN·J_PRE_TURN·J_TURN·J_SETTLE·R_EXIT 중 받은 행동은 끝난 뒤 실행)
 #    이 파일: route_exec.tick(car) (메인 루프 매 주기)
-#             route_exec.on_junction_confirmed(car) (교차로 확인 순간, J_VERIFY 끝: 행동 꺼냄 + node_seq 보고)
-#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입: 꺼내 둔 행동 실행)
+#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입)
 #  교차로 행동(run_junction_command)은 키보드 J_HOLD 의 w/x/a/d 와 똑같이 동작
 #    S = w (직진: 정렬 옵션 -> 라인트레이싱) / L·R = a·d (정렬 옵션 -> 회전 전 정지 -> 센서 회전)
 #    B = x (이 교차로를 빠져나가 이전 노드까지 직선 후진)
@@ -609,6 +608,9 @@ SAFETY_ENABLE = True
 # False 로 두면 전방 비상정지 없이 주행 (명령행 --no-safety 와 같음)
 
 ESTOP_STATES = (ST_DRIVE, ST_STEER, ST_J_VERIFY, ST_J_APPROACH)
+
+ESTOP_SKIP_ENTRY_ACTIONS = ("L", "R", "B")
+# 교차로 진입(J_VERIFY/J_APPROACH) 중 다음 행동이 이것이면 비상정지 생략 (정면 섹터로 들어가지 않음)
 
 ESTOP_TIMER_FIELDS = (
     "approach_started", "junction_since", "junction_off_since", "line_lost_since",
@@ -1315,10 +1317,6 @@ class Car:
 
                 print("\n[JUNCTION CONFIRMED]")
 
-                # [훅 2] 교차로 확인 -> 이 교차로의 행동을 꺼내 둠, node_seq +1 이 이 순간 관제로 보고됨 (route_exec)
-                # 행동 실행은 중심에 멈춘 뒤 [훅 1] 에서. 이후 받은 계획은 다음 교차로부터 적용
-                route_exec.on_junction_confirmed(self)
-
                 self.start_approach()
 
             return
@@ -1393,7 +1391,7 @@ class Car:
         self.action = "JUNCTION_STOP"
         self.set_state(ST_J_HOLD)
 
-        # [훅 1] 교차로 중심에 멈춤 -> [훅 2] 에서 꺼내 둔 이 교차로의 행동을 실행 (route_exec)
+        # [훅 1] 교차로 중심에 멈춤 -> 관제 경로 리스트에서 이 교차로의 행동을 꺼내 실행 (route_exec)
         if route_exec.on_junction(self) is None:
             print("\n[JUNCTION] w=직진 x=후진 a=좌회전 d=우회전", flush=True)
             # 리스트가 비어 할 일 없음 -> 교차로 대기 (상태 보고 STOP). 키보드로 진행 가능
@@ -1985,7 +1983,30 @@ class Car:
             return False
             # 후진으로 도착한 교차로의 위치 맞춤 전진은 제외 (교착 방지)
 
+        if self.state in (ST_J_VERIFY, ST_J_APPROACH) and self.next_junction_action() in ESTOP_SKIP_ENTRY_ACTIONS:
+            return False
+            # [대안 B] 이번 교차로에서 회전(L/R)·후진(B)할 예정이면 정면(직진 방향) 섹터에는 들어가지 않으므로
+            #   진입 중 정면 장애물로 멈추지 않음. 직진(S)·정지(P)·받은 경로 없음은 지금처럼 비상정지
+
         return True
+
+    def next_junction_action(self):
+        """
+        함수이름: next_junction_action
+        기능: 지금 들어가는 교차로에서 실행할 행동(관제 경로 목록의 맨 앞)을 엿본다. 목록은 바꾸지 않는다.
+        인자: 없음
+        리턴값: str | None: "S"/"L"/"R"/"B"/"P", 목록이 비었거나 알 수 없으면 None
+        """
+
+        try:
+            queue = route_exec.executor._executor.rx.snapshot().get("queue") or []
+        except Exception:
+            return None
+
+        if not queue:
+            return None
+
+        return queue[0][1]
 
     def update_estop(self, now):
         """
@@ -2007,6 +2028,11 @@ class Car:
         if self.estop_active:
 
             if not self.estop_applies():
+
+                if self.state in ESTOP_STATES:
+                    self.resume_from_estop(now)
+                    return False
+                    # 같은 진입 동작인데 새 경로로 다음 행동이 L/R/B 가 됨 -> 멈춘 시간만큼 타이머를 미루고 이어서 진입
 
                 self.estop_active = False
                 self.estop_since = None
@@ -2222,6 +2248,124 @@ class Car:
 # 22. 메인 실행
 # ==========================================
 
+# ======================================
+# 20. 침입 부저 (buzzer.py, GPIO17)
+# ======================================
+#  live_cam.py 가 보낸 침입 확인 값이 True 인 동안 차 상태와 상관없이 짧게 반복해 울린다.
+#  감시 연결 끊김만으로는 울리지 않는다. 주행 루프를 막지 않도록 별도 스레드에서 켜고 끈다.
+
+BUZZER_ENABLE = True
+# False 로 두면 부저 없이 주행 (명령행 --no-buzzer 와 같음)
+
+BUZZER_ON_TIME = 0.1
+BUZZER_OFF_TIME = 0.2
+# 침입 동안 0.1초 울림 / 0.2초 쉼 반복 (삐- 삐- 삐-)
+
+BUZZER_POLL_INTERVAL = 0.05
+
+
+class IntrusionBuzzer:
+    """
+    클래스이름: IntrusionBuzzer
+    기능: 전방 감시(RemoteSafety)의 침입 확인 값(intrusion_alarm)을 보며, True 인 동안 부저를 짧게 반복해 울리는 스레드.
+          부저를 만들 수 없으면(gpiozero 없음, GPIO17 사용 중 등) 경고만 남기고 부저 없이 주행한다.
+    주요속성:
+        safety (RemoteSafety): intrusion_alarm 을 가진 전방 감시 연결
+        buzzer (object | None): set_state(bool)/close() 를 가진 부저
+        thread (threading.Thread | None): 부저 스레드
+    """
+
+    def __init__(self, safety, buzzer=None):
+        """
+        함수이름: __init__
+        기능: 부저를 준비한다 (start 에서 스레드 시작).
+        인자:
+            safety (RemoteSafety): 전방 감시 연결
+            buzzer (object | None): 부저 (None 이면 buzzer.Buzzer 생성, 테스트용 주입 가능)
+        리턴값: None: 반환값 없음
+        """
+
+        self.safety = safety
+        self.buzzer = buzzer
+        self.thread = None
+        self._stop = threading.Event()
+
+        if self.buzzer is None:
+            try:
+                from buzzer import Buzzer
+                self.buzzer = Buzzer()
+            except Exception as exc:
+                print(f"\n[BUZZER] 부저를 쓸 수 없어 부저 없이 주행합니다: {exc}", flush=True)
+                self.buzzer = None
+
+    def start(self):
+        """
+        함수이름: start
+        기능: 부저 스레드를 시작한다. 부저가 없으면 아무것도 하지 않는다.
+        인자: 없음
+        리턴값: bool: 시작했으면 True
+        """
+
+        if self.buzzer is None:
+            return False
+
+        self.thread = threading.Thread(target=self._loop, name="intrusion-buzzer", daemon=True)
+        self.thread.start()
+        return True
+
+    def _alarm(self):
+        """
+        함수이름: _alarm
+        기능: 지금 울려야 하는지 판단한다 (감시 연결 오류는 울리지 않음으로 처리).
+        인자: 없음
+        리턴값: bool: 울려야 하면 True
+        """
+
+        try:
+            return bool(self.safety.intrusion_alarm)
+        except Exception:
+            return False
+
+    def _loop(self):
+        """
+        함수이름: _loop
+        기능: 종료 전까지 침입 여부를 보며 부저를 반복해 울리고, 끝나면 끈 뒤 GPIO 를 놓는다 (스레드 본체).
+        인자: 없음
+        리턴값: None: 반환값 없음
+        """
+
+        try:
+            while not self._stop.is_set():
+                if self._alarm():
+                    self.buzzer.set_state(True)
+                    self._stop.wait(BUZZER_ON_TIME)
+                    self.buzzer.set_state(False)
+                    self._stop.wait(BUZZER_OFF_TIME)
+                else:
+                    self._stop.wait(BUZZER_POLL_INTERVAL)
+        except Exception as exc:
+            print(f"\n[BUZZER] 부저 제어 오류로 부저를 멈춥니다: {exc}", flush=True)
+        finally:
+            try:
+                self.buzzer.set_state(False)
+                self.buzzer.close()
+            except Exception:
+                pass
+
+    def close(self):
+        """
+        함수이름: close
+        기능: 부저 스레드를 멈추고, 부저를 끈 뒤 GPIO 를 놓을 때까지 잠깐 기다린다 (울리는 채로 종료 방지).
+        인자: 없음
+        리턴값: None: 반환값 없음
+        """
+
+        self._stop.set()
+
+        if self.thread is not None:
+            self.thread.join(timeout=1.0)
+
+
 def parse_args(argv=None):
     """
     함수이름: parse_args
@@ -2238,6 +2382,7 @@ def parse_args(argv=None):
     parser.add_argument("--mqtt-port", type=int, default=MQTT_PORT, help="MQTT 브로커 포트")
     parser.add_argument("--no-safety", action="store_true",
                         help="전방 비상정지 끄기 (live_cam.py 없이 주행 테스트할 때만)")
+    parser.add_argument("--no-buzzer", action="store_true", help="침입 부저 끄기")
 
     return parser.parse_args(argv)
 
@@ -2263,6 +2408,7 @@ def main(argv=None):
 
     car = None
     safety = None
+    buzzer = None
     net_started = False
     fd = None
     old_settings = None
@@ -2277,6 +2423,12 @@ def main(argv=None):
             car.safety = safety
             car.notify_drive_mode()
             # live_cam.py 접속 전·끊김 중에는 전진이 막힘 (후진은 허용)
+
+            if BUZZER_ENABLE and not args.no_buzzer:
+                buzzer = IntrusionBuzzer(safety)
+                if not buzzer.start():
+                    buzzer = None
+                # 침입 확인 동안 차 상태와 상관없이 부저 반복 (감시 끊김만으로는 안 울림)
 
         if use_net:
             cmd_receiver.start(args.broker, args.mqtt_port)
@@ -2319,6 +2471,7 @@ def main(argv=None):
         else:
             print("관제 통신: 꺼짐 (키보드만)")
         print("전방 비상정지:", "켜짐 (live_cam.py 연동)" if use_safety else "꺼짐")
+        print("침입 부저:", "켜짐 (GPIO17)" if buzzer is not None else "꺼짐")
         print("====================================")
 
         running = True
@@ -2410,6 +2563,9 @@ def main(argv=None):
         if net_started:
             status_reporter.stop()
             cmd_receiver.stop()
+
+        if buzzer is not None:
+            buzzer.close()
 
         if safety is not None:
             safety.close()

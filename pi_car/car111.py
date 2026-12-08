@@ -608,6 +608,9 @@ SAFETY_ENABLE = True
 
 ESTOP_STATES = (ST_DRIVE, ST_STEER, ST_J_VERIFY, ST_J_APPROACH)
 
+ESTOP_SKIP_ENTRY_ACTIONS = ("L", "R", "B")
+# 교차로 진입(J_VERIFY/J_APPROACH) 중 다음 행동이 이것이면 비상정지 생략 (정면 섹터로 들어가지 않음)
+
 ESTOP_TIMER_FIELDS = (
     "approach_started",
     "junction_since",
@@ -1984,7 +1987,33 @@ class Car:
             return False
             # 후진으로 도착한 교차로의 위치 맞춤 전진은 제외 (교착 방지)
 
+        if (
+            self.state in (ST_J_VERIFY, ST_J_APPROACH)
+            and self.next_junction_action() in ESTOP_SKIP_ENTRY_ACTIONS
+        ):
+            return False
+            # [대안 B] 이번 교차로에서 회전(L/R)·후진(B)할 예정이면 정면(직진 방향) 섹터에는 들어가지 않으므로
+            #   진입 중 정면 장애물로 멈추지 않음. 직진(S)·정지(P)·받은 경로 없음은 지금처럼 비상정지
+
         return True
+
+    def next_junction_action(self):
+        """
+        함수이름: next_junction_action
+        기능: 지금 들어가는 교차로에서 실행할 행동(관제 경로 목록의 맨 앞)을 엿본다. 목록은 바꾸지 않는다.
+        인자: 없음
+        리턴값: str | None: "S"/"L"/"R"/"B"/"P", 목록이 비었거나 알 수 없으면 None
+        """
+
+        try:
+            queue = route_exec.executor._executor.rx.snapshot().get("queue") or []
+        except Exception:
+            return None
+
+        if not queue:
+            return None
+
+        return queue[0][1]
 
     def update_estop(self, now):
         """
@@ -2006,6 +2035,11 @@ class Car:
         if self.estop_active:
 
             if not self.estop_applies():
+
+                if self.state in ESTOP_STATES:
+                    self.resume_from_estop(now)
+                    return False
+                    # 같은 진입 동작인데 새 경로로 다음 행동이 L/R/B 가 됨 -> 멈춘 시간만큼 타이머를 미루고 이어서 진입
 
                 self.estop_active = False
                 self.estop_since = None

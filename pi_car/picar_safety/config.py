@@ -43,8 +43,8 @@ CAMERA_FLIP_CODE: Optional[int] = None
 DEFAULT_TRAPEZOID_RATIOS: Tuple[Tuple[float, float], ...] = (
     (130.0 / 640.0, 430.0 / 480.0),  # 좌상단: 640x480 기준 (147, 400) - 기존 좌측 빗변 (168,362)-(104,476) 위의 점
     (479.0 / 640.0, 430.0 / 480.0),  # 우상단: 640x480 기준 (463, 400) - 기존 우측 빗변 (442,362)-(504,476) 위의 점
-    (504.0 / 640.0, 476.0 / 480.0),  # 우하단: 640x480 기준 (504, 476) - 차체 폭 여유 반영
-    (104.0 / 640.0, 476.0 / 480.0),  # 좌하단: 640x480 기준 (104, 476)
+    (636.0 / 640.0, 476.0 / 480.0),  # 우하단: 640x480 기준 (504, 476) - 차체 폭 여유 반영
+    (4.0 / 640.0, 476.0 / 480.0),  # 좌하단: 640x480 기준 (104, 476)
 )
 ROI_HIT_MODE: str = "BBOX_OVERLAP"
 
@@ -69,11 +69,11 @@ BYPASS_STOP_WHEN_REVERSING: bool = True
 # - STOP_TARGET_CLASSES (Tuple[str, ...]): 감시 영역 침입 시 정지를 유발할 대상 클래스 ("human", "box", "forklift")
 # ============================================================================
 ONNX_MODEL_PATH: Path = (
-    Path(__file__).resolve().parent.parent / "onnx_int8_static_nodecode.onnx"
+    Path(__file__).resolve().parent.parent / "onnx_int8_static_nodecode_pct.onnx"
 )
 ONNX_INPUT_SIZE: Tuple[int, int] = (320, 320)
-ONNX_CONF_THRESHOLD: float = 0.70
-ONNX_IOU_THRESHOLD: float = 0.6
+ONNX_CONF_THRESHOLD: float = 0.65
+ONNX_IOU_THRESHOLD: float = 0.45
 ONNX_INTRA_THREADS: int = 3
 ASYNC_INFERENCE: bool = True
 

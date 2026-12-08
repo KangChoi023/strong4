@@ -6,7 +6,8 @@
       - 교차로 정렬(J_ALIGN), 회전 전 정지(J_PRE_TURN), 센서 확인 회전(J_TURN: LEAVE -> SEEK), 안정화(J_SETTLE)
       - 직선 후진(R_DRIVE), 교차로 후진 통과(R_EXIT), 회전·후진 시간 초과 시 자체 정지
     관제 통신(MQTT 규약 v0.7)은 control_mqtt, 경로 실행 판단은 route_exec가 맡고
-    이 파일은 훅 2곳(메인 루프의 route_exec.tick, 교차로 중심 도착 시 route_exec.on_junction)만 둔다.
+    이 파일은 훅 3곳(메인 루프의 route_exec.tick, 교차로 확인 시 route_exec.on_junction_confirmed,
+    교차로 중심 도착 시 route_exec.on_junction)만 둔다.
     전방 안전 감시(카메라 + ONNX)는 상시 실행되는 live_cam.py가 담당하고, 로컬 소켓(safety_link.RemoteSafety)으로
     받은 결과로 비상정지(estop_active)를 결정한다. 감시 결과가 1초 넘게 끊기면 전진을 막는다 (후진은 허용).
 주요구성:
@@ -568,7 +569,8 @@ REVERSE_EXIT_MAX_TIME = 1.50
 #    상태 보고                                 -> control_mqtt.status_reporter
 #    수락·거부, start_cmd(R1~R4), 교차로 행동  -> route_exec (J_ALIGN·J_PRE_TURN·J_TURN·J_SETTLE·R_EXIT 중 받은 행동은 끝난 뒤 실행)
 #    이 파일: route_exec.tick(car) (메인 루프 매 주기)
-#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입)
+#             route_exec.on_junction_confirmed(car) (교차로 확인 순간, J_VERIFY 끝: 행동 꺼냄 + node_seq 보고)
+#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입: 꺼내 둔 행동 실행)
 #  교차로 행동(run_junction_command)은 키보드 J_HOLD 의 w/x/a/d 와 똑같이 동작
 #    S = w (직진: 정렬 옵션 -> 라인트레이싱) / L·R = a·d (정렬 옵션 -> 회전 전 정지 -> 센서 회전)
 #    B = x (이 교차로를 빠져나가 이전 노드까지 직선 후진)
@@ -1313,6 +1315,10 @@ class Car:
 
                 print("\n[JUNCTION CONFIRMED]")
 
+                # [훅 2] 교차로 확인 -> 이 교차로의 행동을 꺼내 둠, node_seq +1 이 이 순간 관제로 보고됨 (route_exec)
+                # 행동 실행은 중심에 멈춘 뒤 [훅 1] 에서. 이후 받은 계획은 다음 교차로부터 적용
+                route_exec.on_junction_confirmed(self)
+
                 self.start_approach()
 
             return
@@ -1387,7 +1393,7 @@ class Car:
         self.action = "JUNCTION_STOP"
         self.set_state(ST_J_HOLD)
 
-        # [훅 1] 교차로 중심에 멈춤 -> 관제 경로 리스트에서 이 교차로의 행동을 꺼내 실행 (route_exec)
+        # [훅 1] 교차로 중심에 멈춤 -> [훅 2] 에서 꺼내 둔 이 교차로의 행동을 실행 (route_exec)
         if route_exec.on_junction(self) is None:
             print("\n[JUNCTION] w=직진 x=후진 a=좌회전 d=우회전", flush=True)
             # 리스트가 비어 할 일 없음 -> 교차로 대기 (상태 보고 STOP). 키보드로 진행 가능

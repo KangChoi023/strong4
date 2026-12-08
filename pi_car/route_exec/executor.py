@@ -3,12 +3,13 @@
 역할:
     control_mqtt가 검증해 대기칸에 넣은 계획을 꺼내, 차의 현재 상태를 보고
     수락할지 거부할지 정하고, 수락하면 첫 행동(start_cmd)을 실행한다.
-    교차로에 도착하면 다음 행동을 꺼내 실행한다.
+    교차로를 확인한 순간(J_VERIFY 끝) 다음 행동을 꺼내고 (이때 node_seq +1 보고),
+    교차로 중심에 멈추면(J_HOLD) 꺼내 둔 행동을 실행한다.
     네트워크 통신과 모터 제어는 직접 하지 않는다 (각각 control_mqtt, 차 함수가 담당).
 주요구성:
     - [상수구역]      : 차 상태 이름, 행동 값, 거부 이유, 논의 중 항목 스위치
-    - RouteExecutor   : 판단 로직 (tick / on_junction / report_state)
-    - 모듈 공개 함수   : 기본 인스턴스에 위임 (tick, on_junction, report_state)
+    - RouteExecutor   : 판단 로직 (tick / on_junction_confirmed / on_junction / report_state)
+    - 모듈 공개 함수   : 기본 인스턴스에 위임 (tick, on_junction_confirmed, on_junction, report_state)
 연동모듈:
     - control_mqtt.cmd_receiver (MQTT 규약 v0.6)
         take_pending() -> dict | None   대기칸 계획을 꺼냄
@@ -80,10 +81,12 @@ class RouteExecutor:
     주요속성:
         rx (object)                 : control_mqtt.cmd_receiver 모듈 또는 같은 함수를 가진 객체
         deferred_cmd (str | None)   : 회전·탈출 중에 받아 끝난 뒤 실행할 start_cmd (R4)
+        _held (tuple | None)        : 확인 때 꺼내 두고 중심에서 실행할 (노드, 행동)
         b_only_when_stopped (bool)  : 추가 평가 스위치
     주요메서드:
         tick(car)         : 매 루프. 대기 계획 처리 + 보류 행동 실행
-        on_junction(car)  : 교차로 중심에 멈춘 순간(J_HOLD 진입). 다음 행동 실행
+        on_junction_confirmed(car) : 교차로 확인 순간(J_VERIFY -> J_APPROACH). 다음 행동을 꺼내 둠
+        on_junction(car)  : 교차로 중심에 멈춘 순간(J_HOLD 진입). 꺼내 둔 행동 실행
         report_state(car) : 상태 보고용 "MOVING" / "STOP"
     """
 
@@ -98,6 +101,7 @@ class RouteExecutor:
         """
         self._rx = rx
         self.deferred_cmd = None
+        self._clear_held()
         self.b_only_when_stopped = (
             B_ONLY_WHEN_STOPPED if b_only_when_stopped is None else b_only_when_stopped
         )
@@ -129,14 +133,41 @@ class RouteExecutor:
         self._apply_deferred(car)
         return result
 
+    def on_junction_confirmed(self, car):
+        """
+        함수이름: on_junction_confirmed
+        기능:
+            교차로를 확인한 순간(J_VERIFY 끝, 검은색이 JUNCTION_CONFIRM_TIME 이어짐)
+            리스트에서 이번 교차로의 행동을 꺼내 둔다. 실행은 중심에 멈춘 뒤 on_junction에서.
+            pop_next()가 node_seq를 올리므로 관제에는 이 순간 passed_node가 보고된다.
+            이후 중심에 서기 전에 수락한 계획은 다음 교차로부터 적용된다 (꺼내 둔 행동은 유지).
+        인자: car (Car): 차 객체 (J_APPROACH로 넘어가기 직전에 불림)
+        리턴값: tuple | None: 꺼낸 (노드, 행동), 리스트가 비었으면 None
+        """
+        item = self.rx.pop_next()
+        self._confirmed = True
+        self._held = item
+        self._held_last = self.rx.remaining() == 0
+        # P가 목적지인지는 꺼낸 시점의 리스트로 판단 (중심 전에 새 계획이 와도 그대로)
+        log.info("교차로 확인 %s", item)
+        return item
+
     def on_junction(self, car):
         """
         함수이름: on_junction
-        기능: 교차로 중심에 멈춘 순간 리스트에서 이번 행동을 꺼내 실행한다.
+        기능:
+            교차로 중심에 멈춘 순간 이번 행동을 실행한다.
+            on_junction_confirmed로 꺼내 둔 행동이 있으면 그것을, 없으면
+            (확인 시점 호출을 안 붙인 차) 지금 리스트에서 꺼내 실행한다.
         인자: car (Car): 차 객체 (state가 J_HOLD인 상태로 불림)
-        리턴값: tuple | None: 꺼낸 (노드, 행동), 없으면 None
+        리턴값: tuple | None: 실행한 (노드, 행동), 없으면 None
         """
-        item = self.rx.pop_next()
+        if self._confirmed:
+            item, last = self._held, self._held_last
+        else:
+            item = self.rx.pop_next()
+            last = self.rx.remaining() == 0
+        self._clear_held()
 
         if item is None:
             log.info("교차로 도착, 실행할 행동 없음 -> 대기")
@@ -147,7 +178,7 @@ class RouteExecutor:
         log.info("교차로 %s -> %s", node, action)
 
         if action == P:
-            car.stop_all("ARRIVED" if self.rx.remaining() == 0 else "PLAN_STOP")
+            car.stop_all("ARRIVED" if last else "PLAN_STOP")
             # 리스트 마지막의 P는 목적지 도착, 중간의 P는 관제가 시킨 정지
         else:
             car.run_junction_command(action)
@@ -235,9 +266,22 @@ class RouteExecutor:
         리턴값: 없음
         """
         self.deferred_cmd = None
+        self._clear_held()
+        # 중심에 가기 전에 멈추므로 꺼내 둔 행동도 버림
 
         if car.state != ST_STOP:
             car.stop_all("NET_STOP")
+
+    def _clear_held(self):
+        """
+        함수이름: _clear_held
+        기능: 확인 때 꺼내 둔 행동을 비운다.
+        인자: 없음
+        리턴값: 없음
+        """
+        self._confirmed = False
+        self._held = None
+        self._held_last = False
 
     def _is_stopped(self, car):
         return car.state in (ST_STOP, ST_J_HOLD) or getattr(car, "estop_active", False)
@@ -359,10 +403,21 @@ def tick(car):
     return _executor.tick(car)
 
 
+def on_junction_confirmed(car):
+    """
+    함수이름: on_junction_confirmed
+    기능: 기본 실행기로 교차로 확인 처리 ([JUNCTION CONFIRMED] 직후,
+          start_approach 전에 호출). 이 순간 node_seq +1이 보고된다.
+    인자: car (Car)
+    리턴값: tuple | None
+    """
+    return _executor.on_junction_confirmed(car)
+
+
 def on_junction(car):
     """
     함수이름: on_junction
-    기능: 기본 실행기로 교차로 도착 처리 (approach_step 끝에서 호출).
+    기능: 기본 실행기로 교차로 중심 정지 처리 (approach_step 끝에서 호출).
     인자: car (Car)
     리턴값: tuple | None
     """

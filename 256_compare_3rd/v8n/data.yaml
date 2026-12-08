@@ -1,0 +1,7 @@
+nc: 4
+names:
+  0: forklift
+  1: box
+  2: Picar
+  3: agv
+imgsz: 256

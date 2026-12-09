@@ -1,21 +1,18 @@
 # 물류센터 자율주행 로봇(AGV) 관제 디바이스 핵심 제어 로직
 
 온디바이스 환경(**Raspberry Pi 4, CPU Only**)에서 동작하는 3×4 그리드 물류센터 피킹장 자율주행 관제 시스템의 **관제 디바이스 핵심 제어 패키지(`control_logic/`)**입니다.  
-전체 시스템 명세는 [`agv_control_logic_spec.html`](./agv_control_logic_spec.html)을 참고하세요.
+전체 시스템 명세는 [`docs/agv_control_logic_spec.html`](../docs/agv_control_logic_spec.html)을 참고하세요.
 
 ---
 
 ## 1. 디렉터리 및 모듈 구성 (`control_logic/` 단독 이식형)
 
-이 `control_logic/` 폴더 하나만 관제 디바이스(Raspberry Pi 4)에 그대로 업로드하면 모든 가중치, 코드, 설정, 테스트가 자급자족으로 동작합니다.
+이 `control_logic/` 폴더 하나만 관제 디바이스(Raspberry Pi 4)에 그대로 업로드하면 가중치, 코드, 설정이 모두 들어 있어 단독으로 동작합니다.
 
 ```text
 control_logic/
-├── onnx_int8_dynamic.onnx         # 관제 탑뷰 INT8 동적 양자화 ONNX 가중치 (입력 320x320, 5클래스)
-├── requirements.txt               # 관제 디바이스(Raspberry Pi 4) 필수 패키지 목록
+├── onnx_int8_static_nodecode.onnx # 관제 탑뷰 YOLO26n INT8 정적 양자화 가중치 (입력 256x256, 4클래스)
 ├── README.md                      # 관제 보드 설치·실행 및 코딩 컨벤션 가이드
-├── agv_control_logic_spec.html    # 전체 시스템 아키텍처, 프로토콜, FSM 명세서
-├── POTENTIAL_ISSUES_AND_NOTES.md  # 정팔각형 경계 판정, 파이카 미학습 추론, 링버퍼 튜닝 시 잠재 이슈 정리 문서
 ├── __init__.py                    # 패키지 초기화 및 ControlConfig / PiCameraONNXVisionSource 노출
 ├── config.py                      # QA 튜닝 하이퍼파라미터, 맵 좌표, ONNX/카메라/ROI/MQTT/녹화 설정 집중 관리
 ├── vision_interface.py            # 파이카메라 추론 결과 패킷(VisionInferencePacket) 및 VisionSource 규격
@@ -37,11 +34,7 @@ control_logic/
 ├── live_cam.py                    # [상시 감시 프로세스] 카메라 + ONNX + 웹 8000 + 주행 녹화, 탐지 결과를 main에 송신
 ├── vision_link.py                 # 두 프로세스 연결 (로컬 소켓 /tmp/agv_control_vision.sock)
 ├── main.py                        # [관제 로직 프로세스] 5단계 파이프라인 (탐지 결과는 live_cam.py에서 수신)
-├── logs/                          # 실행 시 QA 로그(.log) 및 주행 녹화 영상(.mp4) 저장 폴더
-└── tests/
-    ├── test_control_logic.py      # 가상 파이카 주행 검증, 시나리오 테스트 및 주석 컨벤션 AST 자동 검사
-    ├── test_v07_protocol.py       # MQTT 규약 v0.7 plan_id·base_node_seq·거부/유실 재계산·연속 실패 STOP 검증
-    └── test_vision_link.py        # 프로세스 분리 연동: 탐지 결과·오버레이 왕복, 재접속, 메인 접속 중에만 녹화
+└── logs/                          # 실행 시 자동 생성: QA 로그(.log) 및 주행 녹화 영상(.mp4)
 ```
 
 ---
@@ -49,7 +42,7 @@ control_logic/
 ## 2. 담당 파트별 빠른 연동 가이드
 
 ### A. 관제 보드(Raspberry Pi 4) 환경 구축 및 실전 실행
-`onnx_int8_dynamic.onnx` (`1×3×320×320` 입력, `{0: 'human', 1: 'box', 2: 'pallet', 3: 'forklift', 4: 'obstacle'}`) 가중치와 `Picamera2`(미설치 시 `cv2.VideoCapture` 자동 폴백)를 결합한 [`onnx_vision_source.py`](./onnx_vision_source.py)가 [`main.py`](./main.py)에 기본 연결되어 있습니다.
+`onnx_int8_static_nodecode.onnx` (YOLO26n, `1×3×256×256` 입력, `{0: 'forklift', 1: 'box', 2: 'Picar', 3: 'agv'}`) 가중치와 `Picamera2`(미설치 시 `cv2.VideoCapture` 자동 폴백)를 결합한 [`onnx_vision_source.py`](./onnx_vision_source.py)가 [`main.py`](./main.py)에 기본 연결되어 있습니다.
 
 ```bash
 # 1) 시스템 패키지 및 Mosquitto 2.x 브로커 설치 (최초 1회)
@@ -72,7 +65,8 @@ python main.py
 # -> 브라우저에서 http://<관제보드_IP>:8000 접속 시 실시간 탑뷰 오버레이 시청 가능!
 ```
 
-- **대상 장애물 클래스 필터링**: `config.py`의 `OBSTACLE_CLASS_NAMES = ("human", "box", "forklift")`에 해당하는 탐지 객체가 경로(노드/섹터 ROI) 상에 위치하면 장애물로 판정하며, `agv_bboxes`는 빈 리스트(`[]`)로 전달되어 MQTT `passed_node` 기반 위치 추론이 자동 동작합니다.
+- **입력 크기와 클래스 이름은 ONNX 파일 메타데이터에서 자동으로 읽습니다.** `config.py`의 `ONNX_INPUT_SIZE`, `ONNX_CLASS_NAMES`는 메타데이터가 없는 모델일 때만 쓰는 기본값입니다.
+- **대상 장애물 클래스 필터링**: `config.py`의 `OBSTACLE_CLASS_NAMES = ("agv", "box", "forklift")`에 해당하는 탐지 객체가 경로(노드/섹터 ROI) 상에 위치하면 장애물로 판정하며, `agv_bboxes`는 빈 리스트(`[]`)로 전달되어 MQTT `passed_node` 기반 위치 추론이 자동 동작합니다.
 - **커스텀 비전 소스 주입**: 필요 시 `vision_interface.py`의 `VisionSource` 프로토콜을 구현해 `run_control_pipeline(config, vision_source=...)`에 직접 주입할 수도 있습니다.
 
 ### A-1. 실행 (두 프로세스, 2026-12-04 분리)
@@ -88,8 +82,8 @@ python main.py          # 2) 관제 로직 (다른 터미널, 필요할 때 껐�
 - `live_cam.py`가 꺼져 있으면 `main.py`는 탐지 결과가 올 때까지 판단을 멈추고 기다립니다.
 
 ### B. 파이카(AGV) 주행·통신 담당자 (MQTT 규약 v0.7)
-파이카 측 구현은 `pi_car/` 폴더(`car_control_mqtt.py`, `control_mqtt/`, `route_exec/`)에 통합되어 있으며,
-전체 규약은 최상위 `mqtt_protocol_v0.7.html`을 따릅니다. 관제가 주고받는 메시지는 다음과 같습니다.
+파이카 측 구현은 `pi_car/` 폴더(`car.py`, `control_mqtt/`, `route_exec/`)에 통합되어 있으며,
+전체 규약은 [`docs/mqtt_protocol_v0.7.html`](../docs/mqtt_protocol_v0.7.html)을 따릅니다. 관제가 주고받는 메시지는 다음과 같습니다.
 
 - **송신 토픽 (`agv/control/cmd`, QoS 1)**:
   ```json
@@ -111,21 +105,18 @@ python main.py          # 2) 관제 로직 (다른 터미널, 필요할 때 껐�
   - `PLAN_ACK_TIMEOUT`(2.5초) 동안 확인 없음 → 유실. 그사이 교차로를 지나지 않았으면 같은 계획을 새 번호로 재전송
   - 연속 `PLAN_MAX_FAILURES`(3회) 실패 → STOP 전송 후 링버퍼 STOP 포화(정지 확인)까지 새 계획 보류
   - 상태에 `plan_id` 필드가 없는 구버전 파이카에서는 계획 확인을 자동 생략합니다.
-- 링버퍼: `RING_BUFFER_SIZE = 5`, `STATUS_POLL_INTERVAL = 0.2초` (약 1.0초 STOP 연속 시 포화), `COMM_TIMEOUT = 1.5초`.
+- 링버퍼: `RING_BUFFER_SIZE = 10`, `STATUS_POLL_INTERVAL = 0.2초` (약 2.0초 STOP 연속 시 포화), `COMM_TIMEOUT = 1.5초`.
 
 ### C. QA 및 현장 튜닝 담당자
-1. **파라미터 조정**: [`config.py`](./config.py) 상단 `[상수구역 1~6]`에서 `RING_BUFFER_SIZE`(기본 `4`), `COMM_TIMEOUT`(기본 `1.0`), `OBSTACLE_ON_FRAMES`(기본 `5`), `DETOUR_THRESHOLD`(기본 `2`), `ROI_MODE` 등을 수정합니다.
+1. **파라미터 조정**: [`config.py`](./config.py) 상단 `[상수구역 1~6]`에서 `RING_BUFFER_SIZE`(기본 `10`), `COMM_TIMEOUT`(기본 `1.5`), `OBSTACLE_ON_FRAMES`(기본 `5`), `DETOUR_THRESHOLD`(기본 `2`), `ROI_MODE` 등을 수정합니다.
 2. **ROI 설정 비교**:
    - 고정 픽셀 수정: [`roi_hardcoded.py`](./roi_hardcoded.py)의 `HARDCODED_NODE_POLYGONS` / `HARDCODED_SECTOR_POLYGONS` 수정
    - 4점 클릭 자동 생성:
      ```bash
      python roi_homography.py --image topview_sample.jpg
      ```
-3. **단독 시뮬레이션 및 단위 테스트 실행 (`control_logic/` 폴더 내부 기준)**:
+3. **단독 시뮬레이션 실행 (`control_logic/` 폴더 내부 기준)**:
    ```bash
-   # 전체 단위 테스트 + 코딩 주석 컨벤션 자동 검증
-   python -m unittest discover -s tests -v
-
    # 카메라/브로커 없이 전 과정 가상 주행 및 logs/ 녹화 테스트
    python demo_simulator.py --roi-mode HARDCODED
    ```
@@ -134,8 +125,7 @@ python main.py          # 2) 관제 로직 (다른 터미널, 필요할 때 껐�
 
 ## 3. 프로젝트 코딩 주석 컨벤션
 
-누구든 코드를 열었을 때 일관된 위치에서 역할을 바로 확인할 수 있도록 아래 **4계층 주석 컨벤션**을 강제합니다.  
-(`tests/test_control_logic.py`의 `TestCodingConventionDocstrings`가 모든 `.py` 파일을 AST로 자동 검사합니다.)
+누구든 코드를 열었을 때 일관된 위치에서 역할을 바로 확인할 수 있도록 아래 **4계층 주석 컨벤션**을 따릅니다.
 
 1. **모듈(파일) 최상단 Docstring**
    ```python

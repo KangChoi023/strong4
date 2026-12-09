@@ -221,3 +221,6 @@ __marimo__/
 
 weights/
 runs/
+
+# Vim swap files
+*.swp

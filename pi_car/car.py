@@ -6,7 +6,8 @@
       - 교차로 정렬(J_ALIGN), 회전 전 정지(J_PRE_TURN), 센서 확인 회전(J_TURN: LEAVE -> SEEK), 안정화(J_SETTLE)
       - 직선 후진(R_DRIVE), 교차로 후진 통과(R_EXIT), 회전·후진 시간 초과 시 자체 정지
     관제 통신(MQTT 규약 v0.7)은 control_mqtt, 경로 실행 판단은 route_exec가 맡고
-    이 파일은 훅 2곳(메인 루프의 route_exec.tick, 교차로 중심 도착 시 route_exec.on_junction)만 둔다.
+    이 파일은 훅 3곳(메인 루프의 route_exec.tick, 교차로 확인 시 route_exec.on_junction_confirmed,
+    교차로 중심 도착 시 route_exec.on_junction)만 둔다.
     전방 안전 감시(카메라 + ONNX)는 상시 실행되는 live_cam.py가 담당하고, 로컬 소켓(safety_link.RemoteSafety)으로
     받은 결과로 비상정지(estop_active)를 결정한다. 감시 결과가 1초 넘게 끊기면 전진을 막는다 (후진은 허용).
 주요구성:
@@ -569,7 +570,8 @@ REVERSE_EXIT_MAX_TIME = 1.50
 #    상태 보고                                 -> control_mqtt.status_reporter
 #    수락·거부, start_cmd(R1~R4), 교차로 행동  -> route_exec (J_ALIGN·J_PRE_TURN·J_TURN·J_SETTLE·R_EXIT 중 받은 행동은 끝난 뒤 실행)
 #    이 파일: route_exec.tick(car) (메인 루프 매 주기)
-#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입)
+#             route_exec.on_junction_confirmed(car) (교차로 확인 순간, J_VERIFY 끝: 행동 꺼냄 + node_seq 보고)
+#             route_exec.on_junction(car) (교차로 중심에 멈춘 순간, J_HOLD 진입: 꺼내 둔 행동 실행)
 #  교차로 행동(run_junction_command)은 키보드 J_HOLD 의 w/x/a/d 와 똑같이 동작
 #    S = w (직진: 정렬 옵션 -> 라인트레이싱) / L·R = a·d (정렬 옵션 -> 회전 전 정지 -> 센서 회전)
 #    B = x (이 교차로를 빠져나가 이전 노드까지 직선 후진)
@@ -1317,6 +1319,10 @@ class Car:
 
                 print("\n[JUNCTION CONFIRMED]")
 
+                # [훅 2] 교차로 확인 -> 이 교차로의 행동을 꺼내 둠, node_seq +1 이 이 순간 관제로 보고됨 (route_exec)
+                # 행동 실행은 중심에 멈춘 뒤 [훅 1] 에서. 이후 받은 계획은 다음 교차로부터 적용
+                route_exec.on_junction_confirmed(self)
+
                 self.start_approach()
 
             return
@@ -1391,7 +1397,7 @@ class Car:
         self.action = "JUNCTION_STOP"
         self.set_state(ST_J_HOLD)
 
-        # [훅 1] 교차로 중심에 멈춤 -> 관제 경로 리스트에서 이 교차로의 행동을 꺼내 실행 (route_exec)
+        # [훅 1] 교차로 중심에 멈춤 -> [훅 2] 에서 꺼내 둔 이 교차로의 행동을 실행 (route_exec)
         if route_exec.on_junction(self) is None:
             print("\n[JUNCTION] w=직진 x=후진 a=좌회전 d=우회전", flush=True)
             # 리스트가 비어 할 일 없음 -> 교차로 대기 (상태 보고 STOP). 키보드로 진행 가능
@@ -1993,13 +1999,22 @@ class Car:
     def next_junction_action(self):
         """
         함수이름: next_junction_action
-        기능: 지금 들어가는 교차로에서 실행할 행동(관제 경로 목록의 맨 앞)을 엿본다. 목록은 바꾸지 않는다.
+        기능: 지금 들어가는 교차로에서 실행할 행동을 엿본다. 목록은 바꾸지 않는다.
+              교차로 확인([훅 2]) 뒤에는 이 교차로 행동이 이미 목록에서 꺼내져 route_exec 에 보관되므로 그것을,
+              확인 전(J_VERIFY)에는 관제 경로 목록의 맨 앞을 본다.
         인자: 없음
         리턴값: str | None: "S"/"L"/"R"/"B"/"P", 목록이 비었거나 알 수 없으면 None
         """
 
+        ex = route_exec.executor._executor
+
+        if getattr(ex, "_confirmed", False):
+            held = getattr(ex, "_held", None)
+            return held[1] if held else None
+            # 확인 후(J_APPROACH): 꺼내 둔 이 교차로 행동. 리스트가 빈 채로 확인했으면 None
+
         try:
-            queue = route_exec.executor._executor.rx.snapshot().get("queue") or []
+            queue = ex.rx.snapshot().get("queue") or []
         except Exception:
             return None
 
@@ -2251,8 +2266,9 @@ class Car:
 # ======================================
 # 20. 침입 부저 (buzzer.py, GPIO17)
 # ======================================
-#  live_cam.py 가 보낸 침입 확인 값이 True 인 동안 차 상태와 상관없이 짧게 반복해 울린다.
-#  감시 연결 끊김만으로는 울리지 않는다. 주행 루프를 막지 않도록 별도 스레드에서 켜고 끈다.
+#  장애물 때문에 전방 비상정지로 멈춘 동안(car.estop_active + 침입 확인)에만 짧게 반복해 울린다.
+#  감시 연결 끊김으로 전진이 막힌 경우, 회전·후진·대기, 교차로 진입 중 L/R/B 등 비상정지가 적용되지 않는 상황은 울리지 않는다.
+#  주행 루프를 막지 않도록 별도 스레드에서 켜고 끈다.
 
 BUZZER_ENABLE = True
 # False 로 두면 부저 없이 주행 (명령행 --no-buzzer 와 같음)
@@ -2267,7 +2283,7 @@ BUZZER_POLL_INTERVAL = 0.05
 class IntrusionBuzzer:
     """
     클래스이름: IntrusionBuzzer
-    기능: 전방 감시(RemoteSafety)의 침입 확인 값(intrusion_alarm)을 보며, True 인 동안 부저를 짧게 반복해 울리는 스레드.
+    기능: 장애물에 의한 전방 비상정지 중(active_getter() True + 전방 감시 intrusion_alarm True)에만 부저를 짧게 반복해 울리는 스레드.
           부저를 만들 수 없으면(gpiozero 없음, GPIO17 사용 중 등) 경고만 남기고 부저 없이 주행한다.
     주요속성:
         safety (RemoteSafety): intrusion_alarm 을 가진 전방 감시 연결
@@ -2275,17 +2291,19 @@ class IntrusionBuzzer:
         thread (threading.Thread | None): 부저 스레드
     """
 
-    def __init__(self, safety, buzzer=None):
+    def __init__(self, safety, buzzer=None, active_getter=None):
         """
         함수이름: __init__
         기능: 부저를 준비한다 (start 에서 스레드 시작).
         인자:
             safety (RemoteSafety): 전방 감시 연결
             buzzer (object | None): 부저 (None 이면 buzzer.Buzzer 생성, 테스트용 주입 가능)
+            active_getter (callable | None): 비상정지 중이면 True 를 돌려주는 함수 (car.estop_active 연결, None 이면 침입만 봄)
         리턴값: None: 반환값 없음
         """
 
         self.safety = safety
+        self.active_getter = active_getter
         self.buzzer = buzzer
         self.thread = None
         self._stop = threading.Event()
@@ -2322,7 +2340,11 @@ class IntrusionBuzzer:
         """
 
         try:
+            if self.active_getter is not None and not self.active_getter():
+                return False
+                # 비상정지로 멈춘 상태가 아니면 울리지 않음
             return bool(self.safety.intrusion_alarm)
+            # 비상정지 중이라도 감시 끊김이 원인이면 울리지 않음 (장애물일 때만)
         except Exception:
             return False
 
@@ -2425,10 +2447,10 @@ def main(argv=None):
             # live_cam.py 접속 전·끊김 중에는 전진이 막힘 (후진은 허용)
 
             if BUZZER_ENABLE and not args.no_buzzer:
-                buzzer = IntrusionBuzzer(safety)
+                buzzer = IntrusionBuzzer(safety, active_getter=lambda: car.estop_active)
                 if not buzzer.start():
                     buzzer = None
-                # 침입 확인 동안 차 상태와 상관없이 부저 반복 (감시 끊김만으로는 안 울림)
+                # 장애물에 의한 비상정지 동안에만 부저 반복
 
         if use_net:
             cmd_receiver.start(args.broker, args.mqtt_port)
@@ -2471,7 +2493,7 @@ def main(argv=None):
         else:
             print("관제 통신: 꺼짐 (키보드만)")
         print("전방 비상정지:", "켜짐 (live_cam.py 연동)" if use_safety else "꺼짐")
-        print("침입 부저:", "켜짐 (GPIO17)" if buzzer is not None else "꺼짐")
+        print("침입 부저:", "켜짐 (장애물 비상정지 중, GPIO17)" if buzzer is not None else "꺼짐")
         print("====================================")
 
         running = True

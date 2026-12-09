@@ -18,24 +18,9 @@
 
 ## 시스템 구성
 
-```mermaid
-flowchart LR
-    subgraph CTRL[관제 보드 · control_logic]
-        CCAM[천장 카메라] --> CLIVE[live_cam.py<br/>ONNX 추론]
-        CLIVE --> CMAIN[main.py<br/>맵 · 경로 · FSM]
-        BROKER[(Mosquitto)]
-        CMAIN <--> BROKER
-    end
-
-    subgraph CAR[파이카 · pi_car]
-        PCAM[전방 카메라] --> PLIVE[live_cam.py<br/>ONNX 추론]
-        PLIVE --> PCAR[car.py<br/>주행 · 비상정지]
-        PCAR --> HW[모터 · 센서 · 부저]
-    end
-
-    BROKER -- "agv/control/cmd" --> PCAR
-    PCAR -- "agv/car/status" --> BROKER
-```
+<p align="center">
+  <img src="docs/images/system_architecture.webp" alt="시스템 구성" width="640">
+</p>
 
 | 구분 | 구성 |
 | --- | --- |

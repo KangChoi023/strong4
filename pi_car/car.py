@@ -421,6 +421,13 @@ SPIN_REVERSE_EXTRA = 0
 # 회전 중 앞으로 가면 올리고, 뒤로 밀리면 낮추기
 # 12/4 테스트: 100 이면 뒤로 밀림 -> 0. 다시 앞으로 가면 그 사이 값(50)으로
 
+FL_REVERSE_SCALE = 1.15
+FL_REVERSE_EXTRA = 120
+# 왼쪽 앞바퀴 역회전 개별 보정 (1번 권장안: 좌회전·좌측 급조향 시에만 적용하고 후진 주행에서는 제외)
+
+RIGHT_TURN_REV_SCALE = 0.90
+# 제자리 우회전 시 오른쪽 바퀴 역회전 비율 감속 (A안: 우회전 중 뒤로 밀림 방지)
+
 ALIGN_START_BOOST_SPEED = 1500
 # 정렬 회전 출발 보정 출력. 회전용(2000)보다 약하게 -> 라인을 덜 지나침
 # 정렬은 방향을 바꿀 때마다 보정이 다시 걸려서, 세면 좌우로 흔들림(울라울라)
@@ -829,6 +836,14 @@ class Car:
     #   d1 = 왼쪽 앞, d2 = 왼쪽 뒤, d3 = 오른쪽 앞, d4 = 오른쪽 뒤
 
     def move(self, front_left, front_right, rear_left, rear_right):
+
+        if (
+            front_left < 0
+            and front_right > 0
+            and self.state not in (ST_R_DRIVE, ST_R_STEER, ST_R_EXIT)
+        ):
+            front_left = front_left * FL_REVERSE_SCALE - FL_REVERSE_EXTRA
+            # 좌회전·좌측 급조향(왼쪽 앞 역회전 + 오른쪽 앞 정회전)일 때만 보정하고, 후진(R_*)에는 적용하지 않음
 
         command = (
             int(round(front_left)),
@@ -1423,8 +1438,8 @@ class Car:
             self.move_sides(-reverse, speed)
             # 왼쪽 회전: 왼쪽 바퀴 역회전, 오른쪽 바퀴 정회전
         else:
-            self.move_sides(speed, -reverse)
-            # 오른쪽 회전: 왼쪽 바퀴 정회전, 오른쪽 바퀴 역회전
+            self.move_sides(speed, -int(reverse * RIGHT_TURN_REV_SCALE))
+            # 오른쪽 회전(A안): 왼쪽 바퀴 정회전, 오른쪽 바퀴 역회전 비율 감속 (뒤로 밀림 방지)
 
     def start_align(self, cmd, hint=0):
         """

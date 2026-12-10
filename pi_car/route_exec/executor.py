@@ -81,6 +81,7 @@ class RouteExecutor:
     주요속성:
         rx (object)                 : control_mqtt.cmd_receiver 모듈 또는 같은 함수를 가진 객체
         deferred_cmd (str | None)   : 회전·탈출 중에 받아 끝난 뒤 실행할 start_cmd (R4)
+        deferred_stop (bool)        : 회전·탈출 중에 받은 관제 정지(STOP / start_cmd P). 끝난 뒤 정지 (R4와 같은 자리)
         _held (tuple | None)        : 확인 때 꺼내 두고 중심에서 실행할 (노드, 행동)
         b_only_when_stopped (bool)  : 추가 평가 스위치
     주요메서드:
@@ -101,6 +102,7 @@ class RouteExecutor:
         """
         self._rx = rx
         self.deferred_cmd = None
+        self.deferred_stop = False
         self._clear_held()
         self.b_only_when_stopped = (
             B_ONLY_WHEN_STOPPED if b_only_when_stopped is None else b_only_when_stopped
@@ -243,7 +245,8 @@ class RouteExecutor:
 
         self.rx.accept(cmd)
         self.deferred_cmd = None
-        # 새 계획을 받으면 이전 계획의 보류 행동은 버림
+        self.deferred_stop = False
+        # 새 계획을 받으면 이전 계획의 보류 행동·보류 정지는 버림 (나중 명령이 우선)
         return self._apply_start(car, start)
 
     def _reject(self, cmd, reason):
@@ -262,12 +265,21 @@ class RouteExecutor:
         """
         함수이름: _stop
         기능: 관제 정지 명령으로 차를 세우고 보류 행동을 버린다.
+              [2026-12-09] 정렬·회전·탈출 중(TURNING_STATES)이면 바로 세우지 않고 보류했다가,
+              그 동작이 끝나 섹터 주행으로 넘어가는 순간 세운다 (회전 도중 비스듬히 멈추지 않게).
         인자: car (Car)
         리턴값: 없음
         """
         self.deferred_cmd = None
         self._clear_held()
         # 중심에 가기 전에 멈추므로 꺼내 둔 행동도 버림
+
+        if car.state in TURNING_STATES:
+            self.deferred_stop = True
+            log.info("회전·탈출 중 관제 정지 -> 끝난 뒤 정지 (state=%s)", car.state)
+            return
+
+        self.deferred_stop = False
 
         if car.state != ST_STOP:
             car.stop_all("NET_STOP")
@@ -375,11 +387,24 @@ class RouteExecutor:
     def _apply_deferred(self, car):
         """
         함수이름: _apply_deferred
-        기능: 회전·탈출이 끝나 섹터 주행으로 돌아오면 보류해 둔 행동을 실행한다 (R4).
+        기능: 회전·탈출이 끝나 섹터 주행으로 돌아오면 보류해 둔 정지 또는 행동을 실행한다 (R4).
+              보류 정지가 있으면 정지가 우선이다.
         인자: car (Car)
         리턴값: 없음
         """
-        if self.deferred_cmd is None or car.state in TURNING_STATES:
+        if car.state in TURNING_STATES:
+            return
+
+        if self.deferred_stop:
+            self.deferred_stop = False
+            self.deferred_cmd = None
+            log.info("보류 정지 실행 (state=%s)", car.state)
+            if car.state != ST_STOP:
+                car.stop_all("NET_STOP")
+                # 회전 시간 초과 등으로 이미 STOP 이면 그대로
+            return
+
+        if self.deferred_cmd is None:
             return
 
         cmd = self.deferred_cmd

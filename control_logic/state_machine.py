@@ -531,6 +531,9 @@ class ControlStateMachine:
         delta = best_forward.sector_count - self._detour_baseline_sectors
         if delta < self.config.detour_threshold:
             self._pending_detour_plan = None
+            self.ring_buffer.reset_wait_saturation()
+            # [2026-12-09] 대기 중 쌓인 STOP 기록을 비움. 남겨 두면 다음 판단에서 '섹터 안 비상정지'로 오인해
+            #   지금 섹터를 막힌 것으로 강제하고 후진·우회 경로로 덮어씀
             next_st = FSMState.REVERSING if best_forward.start_cmd == "B" else FSMState.NORMAL
             self._transition(next_st, "우회 대기 중 장애물 해소 -> 개선 경로 즉시 전송")
             self._dispatch(best_forward, ts)
@@ -541,6 +544,8 @@ class ControlStateMachine:
         if snap.is_stop_saturated:
             detour_plan = self._pending_detour_plan
             self._pending_detour_plan = None
+            self.ring_buffer.reset_wait_saturation()
+            # [2026-12-09] 관제가 세운 정지(STOP 포화)를 다음 판단에서 '섹터 안 비상정지'로 오인하지 않도록 비움
             next_st = FSMState.REVERSING if detour_plan.start_cmd == "B" else FSMState.NORMAL
             self._transition(next_st, "STOP 포화 도달 -> 보류된 우회 경로 전송")
             self._dispatch(detour_plan, ts)
@@ -569,6 +574,8 @@ class ControlStateMachine:
         """
         best_forward = self.planner.plan_forward(pose)
         if best_forward is not None and best_forward.cmd_type == "PATH":
+            self.ring_buffer.reset_wait_saturation()
+            # [2026-12-09] 대기 중 쌓인 STOP 기록을 비움 ('섹터 안 비상정지' 오인 방지)
             if best_forward.start_cmd == "B":
                 self._transition(
                     FSMState.REVERSING, "차단 대기 중 후방 경유 경로 개방 -> 즉시 후진+우회 출발"
@@ -684,6 +691,12 @@ class ControlStateMachine:
             self._transition(FSMState.BLOCKED_WAIT, "REVERSING 중 복귀 경로마저 차단 -> 즉시 정지")
             self._dispatch(stop_plan, ts)
             return StepOutput(prev_state, self.state, stop_plan, pose, snap, "REVERSING_BLOCKED")
+
+        if snap.is_stop_saturated and self.plan_tracker.pending is None:
+            self.ring_buffer.reset_wait_saturation()
+            return self._replan_from_current(
+                prev_state, pose, snap, ts, "REVERSING 중 정지 포화 감지", "REVERSING_STALL_REPLAN"
+            )
 
         return StepOutput(prev_state, self.state, None, pose, snap, "REVERSING_IN_PROGRESS")
 
